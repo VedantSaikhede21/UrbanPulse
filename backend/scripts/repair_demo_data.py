@@ -36,7 +36,7 @@ from app.db.models import Department, Officer, Ticket
 from app.db.session import SessionLocal
 
 APPLY = "--apply" in sys.argv
-DEMO_PASSWORD = os.environ.get("QA_DEMO_PASSWORD", "UrbanPulse@2026")
+DEMO_PASSWORD = os.environ.get("QA_DEMO_PASSWORD") or sys.exit("Set QA_DEMO_PASSWORD first.")
 
 # Kept in sync with app/agents/graph.py.
 CATEGORY_TO_DEPT = {

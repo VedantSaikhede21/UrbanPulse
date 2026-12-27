@@ -22,6 +22,7 @@ Design notes (Ponytail — smallest thing that works):
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Optional
@@ -56,31 +57,17 @@ DEFAULT_SLA_MAP: dict[str, int] = {
 def get_sla_map(db: Session) -> dict[str, int]:
     """Return the per-category SLA minutes map.
 
-    Reads from `system_settings.sla_minutes_by_category`. Falls
-    back to the hard-coded defaults if the row is missing or the
-    DB raises. The lru_cache is on a 0-arg helper (see below) so
-    the cache is shared across callers.
+    Reads `system_settings.sla_minutes_by_category`, falling back to the
+    defaults if the row is missing or the DB raises. Cached for up to a
+    minute: other processes (the worker, a second API) only learn of a
+    change when their copy expires.
     """
-    return _read_sla_map_cached(_db_token(db))
-
-
-def _db_token(db: Session) -> int:
-    """Coarse cache key: the Session's id(). Two distinct Sessions
-    share the same cache slot, which is fine for read-mostly
-    config — stale-by-up-to-60s is acceptable for SLA minutes.
-    """
-    return id(db)
+    return _read_sla_map_cached(int(time.monotonic() // 60))
 
 
 @lru_cache(maxsize=1)
-def _read_sla_map_cached(_token: int) -> dict[str, int]:
-    """Cached reader. Always returns a usable map; never raises.
-
-    The token argument is the Session id() — we don't actually use
-    the Session object after import, so caching on its id is safe
-    for the read path. The token is dropped from the cache key
-    (leading underscore) so the cache holds at most one entry.
-    """
+def _read_sla_map_cached(_minute: int) -> dict[str, int]:
+    """Cached reader. Always returns a usable map; never raises."""
     # Import lazily so unit tests that monkeypatch
     # app.services.sla can avoid a hard DB dep when they only
     # exercise the in-process helpers.

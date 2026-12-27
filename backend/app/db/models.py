@@ -127,6 +127,8 @@ class Ticket(Base):
     # backfill in 007_sla_settings.py sets it to created_at + 24h
     # for any row that existed at migration time).
     expected_resolution_at = Column(DateTime(timezone=True), nullable=True)
+    # Set once, when the overdue sweep escalates the ticket.
+    escalated_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -212,3 +214,17 @@ class SystemSetting(Base):
     key = Column(Text, primary_key=True, nullable=False)
     value = Column(JSONB, nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class UserPreference(Base):
+    """Per-user settings, keyed by the login id so staff and residents share one table.
+
+    A missing row means the defaults: both notification kinds on, street map.
+    """
+    __tablename__ = "user_preferences"
+
+    user_id = Column(UUID(as_uuid=True), primary_key=True)
+    notify_status = Column(Boolean, nullable=False, default=True)
+    notify_escalation = Column(Boolean, nullable=False, default=True)
+    default_map = Column(String(20), nullable=False, default="street")
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

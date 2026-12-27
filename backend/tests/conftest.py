@@ -6,8 +6,15 @@ a staff identity must provision the Officer row first and remove it
 after, otherwise staff tokens downgrade to citizen and staff endpoints
 answer 401/403.
 """
+import os
+
 import pytest
 from sqlalchemy import text
+
+# Tests drive triage and the sweep themselves; background threads would race
+# them. Set before anything imports app.config.
+os.environ.setdefault("TRIAGE_IN_PROCESS", "false")
+os.environ.setdefault("SWEEP_INTERVAL_SECONDS", "0")
 
 VALID_STAFF_ROLES = ("officer", "dept_head", "admin", "super_admin")
 
@@ -39,11 +46,15 @@ def _reset_rate_limiter():
     state is cleared."""
     try:
         from app.limiter import limiter
+        from app.main import app
 
-        storage = getattr(limiter, "_storage", None)
-        reset = getattr(storage, "reset", None)
-        if callable(reset):
-            reset()
+        # test_limiter_storage reloads app.limiter; the routes keep the
+        # limiter the app was built with, so both need clearing.
+        for each in (limiter, app.state.limiter):
+            storage = getattr(each, "_storage", None)
+            reset = getattr(storage, "reset", None)
+            if callable(reset):
+                reset()
     except Exception:
         pass
     yield

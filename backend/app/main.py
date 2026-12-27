@@ -1,8 +1,9 @@
 import asyncio
 import json as _json
 import os
+import re
 import uuid
-from typing import Optional, List
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, Depends, Header, HTTPException, UploadFile, File, Request, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,20 +14,30 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.limiter import limiter
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app import queue
 from app.agents import runtime
-from app.auth.deps import AuthUser, get_current_user, get_optional_user
+from app.auth import scope
+from app.auth.deps import AuthUser, get_current_user
 from app.config import settings
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.db.models import Citizen, Officer, Ticket
 from app.logging import configure_logging
+from app.routers.access import router as access_router
 from app.routers.analytics import router as analytics_router
+from app.routers.geocode import router as geocode_router
 from app.routers.agents import router as agents_router
+from app.routers.preferences import router as preferences_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
-from app.services import agent_logs, audit, notifications, officers, pipeline, tickets
+from app.services import (
+    agent_logs, audit, cache, evidence, notifications, officers, phone_link, pipeline, scoring, tickets,
+)
+from app.services.image_opt import read_gps
 from app.services.storage import get_storage
+from app.services.twilio_service import validate_file_signature
 from app.routers.health import router as health_router
 from app.schemas.auth import MeResponse
 from app.schemas.tickets import NotificationOut, TicketOut, PublicTicketOut
@@ -69,8 +80,11 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.include_router(health_router)
+app.include_router(access_router)
 app.include_router(analytics_router)
+app.include_router(geocode_router)
 app.include_router(agents_router)
+app.include_router(preferences_router)
 app.include_router(whatsapp_router)
 
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
@@ -98,6 +112,12 @@ async def load_graphs():
         import logging
         logging.error(f"Failed to load agent graphs: {e}")
         raise
+    app.state.maintenance = asyncio.create_task(queue.maintenance_loop())
+
+
+@app.on_event("shutdown")
+async def stop_maintenance():
+    app.state.maintenance.cancel()
 
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -126,10 +146,12 @@ app.add_middleware(
 
 
 @app.post("/api/demo/seed")
-async def demo_seed(authorization: str = Header(None)):
-    """Re-seed the database with demo data. Accessible only in development mode."""
+async def demo_seed(current_user: AuthUser = Depends(get_current_user)):
+    """Wipe and re-seed with demo data. Development mode and an admin only."""
     if settings.ENV != "development":
         raise HTTPException(status_code=403, detail="Demo seed is only available in development mode")
+    if current_user.role not in MANAGER_ROLES:
+        raise HTTPException(status_code=403, detail="Admin or super_admin role required")
 
     from app.db.seed import seed_db
     try:
@@ -143,6 +165,7 @@ async def demo_seed(authorization: str = Header(None)):
 # ── Request models ───────────────────────────────────────
 
 class CreateTicketRequest(BaseModel):
+    # status and priority are decided by the server; extra fields are ignored.
     category: str
     severity: str = "medium"
     description: Optional[str] = None
@@ -151,9 +174,6 @@ class CreateTicketRequest(BaseModel):
     original_media_url: Optional[str] = None
     voice_note_url: Optional[str] = None
     location_source: Optional[str] = "gps"
-    status: str = "reported"
-    priority_score: int = Field(default=2, ge=1, le=3)
-    priority_reason: Optional[str] = None
 
     @field_validator("latitude")
     @classmethod
@@ -167,20 +187,6 @@ class CreateTicketRequest(BaseModel):
     def validate_longitude(cls, v):
         if v < -180 or v > 180:
             raise ValueError("longitude must be between -180 and 180")
-        return v
-
-    @field_validator("description")
-    @classmethod
-    def validate_description(cls, v):
-        if v and len(v) > 2000:
-            raise ValueError("description must not exceed 2000 characters")
-        return v
-
-    @field_validator("category")
-    @classmethod
-    def validate_category(cls, v):
-        if len(v) > 100:
-            raise ValueError("category must not exceed 100 characters")
         return v
 
 
@@ -205,82 +211,24 @@ class UpdateTicketStatusRequest(BaseModel):
 
 # ── File Upload ───────────────────────────────────────────
 
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".pdf"}
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".ogg", ".pdf"}
 ALLOWED_MIME_TYPES = {
     "image/jpeg", "image/png", "image/webp",
     "video/mp4", "video/quicktime", "video/webm",
     "audio/mpeg", "audio/wav", "audio/mp4", "audio/x-m4a",
+    "audio/webm", "audio/ogg", "audio/x-wav", "image/avif",
     "application/pdf"
 }
 
-# File signature (magic bytes) validation for actual file type verification
-# Maps extension -> list of valid magic byte sequences at file start
-FILE_SIGNATURES = {
-    ".jpg": [b"\xFF\xD8\xFF"],
-    ".jpeg": [b"\xFF\xD8\xFF"],
-    ".png": [b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A"],
-    ".webp": [b"RIFF"],  # RIFF header, check for WEBP at offset 8
-    ".mp4": [b"\x00\x00\x00\x18ftypmp4", b"\x00\x00\x00\x1Cftypmp4", b"\x00\x00\x00\x20ftypmp4"],
-    ".mov": [b"\x00\x00\x00\x14ftypqt"],
-    ".webm": [b"\x1A\x45\xDF\xA3"],  # EBML header
-    ".mp3": [b"ID3", b"\xFF\xFB", b"\xFF\xF3", b"\xFF\xF2"],
-    ".wav": [b"RIFF"],
-    ".m4a": [b"\x00\x00\x00\x18ftypM4A", b"\x00\x00\x00\x1CftypM4A"],
-    ".pdf": [b"%PDF"],
+# The stored name follows the content, not the client's file name: a photo may
+# be re-encoded as JPEG, and the extension decides how it is served back.
+EXTENSION_BY_MIME = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/avif": ".avif",
+    "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm",
+    "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a", "audio/webm": ".webm", "audio/ogg": ".ogg",
+    "application/pdf": ".pdf",
 }
-
-def validate_file_signature(filepath: str, ext: str) -> bool:
-    """Verify file matches its extension by checking magic bytes."""
-    signatures = FILE_SIGNATURES.get(ext.lower())
-    if not signatures:
-        return True  # No signature check defined for this type
-
-    try:
-        with open(filepath, "rb") as f:
-            header = f.read(32)  # Read enough bytes for all signatures
-
-        # Special handling for WebP (RIFF + WEBP at offset 8)
-        if ext.lower() == ".webp":
-            return header.startswith(b"RIFF") and b"WEBP" in header[:16]
-
-        # Special handling for WAV (RIFF + WAVE at offset 8)
-        if ext.lower() == ".wav":
-            return header.startswith(b"RIFF") and b"WAVE" in header[:16]
-
-        # Check other signatures
-        for sig in signatures:
-            if header.startswith(sig):
-                return True
-        return False
-    except Exception:
-        return False
-
-
-def validate_file_signature_bytes(content: bytes, ext: str) -> bool:
-    """Same as validate_file_signature, but on in-memory bytes.
-
-    Phase 2.2 swap: the upload endpoint used to write the file to
-    disk first and then read it back to verify the magic bytes,
-    which is wasted I/O now that we have the bytes in memory
-    already. This is the bytes-only version, identical logic to
-    twilio_service.validate_file_signature but kept inline to
-    avoid coupling main.py to twilio_service.
-    """
-    signatures = FILE_SIGNATURES.get(ext.lower())
-    if not signatures:
-        return True
-
-    header = content[:32]
-
-    if ext.lower() == ".webp":
-        return header.startswith(b"RIFF") and b"WEBP" in header[:16]
-    if ext.lower() == ".wav":
-        return header.startswith(b"RIFF") and b"WAVE" in header[:16]
-    for sig in signatures:
-        if header.startswith(sig):
-            return True
-    return False
-
 
 async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     """Validate an uploaded file and return (content, ext, content_type).
@@ -288,10 +236,14 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     Shared by every upload route so a new endpoint cannot accidentally skip the
     magic-byte check or the size cap.
     """
-    content_type = file.content_type or ""
+    # Recorders send parameters, e.g. "audio/webm;codecs=opus".
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    ext = (os.path.splitext(file.filename or "file")[1] or ".bin").lower()
+    if content_type in ("", "application/octet-stream"):
+        # Some browsers do not know a camera file's type; go by its name.
+        content_type = next((m for m, e in EXTENSION_BY_MIME.items() if e == ext), content_type)
     if content_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=400, detail=f"MIME type {content_type} not allowed")
-    ext = (os.path.splitext(file.filename or "file")[1] or ".bin").lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"File type {ext} not allowed")
 
@@ -306,11 +258,13 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
             raise HTTPException(status_code=413, detail=f"File exceeds maximum size of {MAX_UPLOAD_SIZE // (1024*1024)} MB")
         chunks.append(chunk)
     content = b"".join(chunks)
+    if not content:
+        raise HTTPException(status_code=400, detail="The file is empty")
 
     # Validate actual file type via magic bytes (signature check)
     # BEFORE we hand the bytes to the storage backend. This keeps
     # the same security guarantee as the previous local-disk path.
-    if not validate_file_signature_bytes(content, ext):
+    if not validate_file_signature(content, ext):
         raise HTTPException(status_code=400, detail=f"File content does not match extension {ext} — possible type spoofing")
 
     # Phase 5: downscale / recompress image uploads before they
@@ -324,7 +278,7 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid image: {e}")
 
-    return content, ext, content_type
+    return content, EXTENSION_BY_MIME[content_type], content_type
 
 
 @app.post("/api/upload", response_model=UploadResponse)
@@ -336,12 +290,23 @@ async def upload_file(
 ):
     content, ext, content_type = await read_validated_upload(file)
 
+    gps = None
+    if content_type.startswith("image/"):
+        # The stored copy has no metadata, so read the original again.
+        await file.seek(0)
+        gps = read_gps(await file.read())
+
     storage = get_storage()
     # Save the validated bytes through the configured backend. The
     # returned key is what gets stored in the database; main.py
     # never sees a real URL — that is the storage backend's job.
     key = storage.save_bytes(content, ext, content_type, prefix="uploads")
-    return {"url": storage.public_url(key), "key": key}
+    return {
+        "url": storage.public_url(key),
+        "key": key,
+        "latitude": gps[0] if gps else None,
+        "longitude": gps[1] if gps else None,
+    }
 
 
 @app.post("/api/tickets/{ticket_id}/closure-media")
@@ -353,7 +318,10 @@ async def upload_closure_media(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Store an officer's closure photo and return the URL to submit.
+    """Store an officer's closure photo and return the key to submit.
+
+    `closure_media_url` is what /resolve stores, so it is the permanent key;
+    `url` is for preview only.
 
     The officer queue has always offered "Take / upload closure photo" as the
     primary way to close a ticket, but this endpoint did not exist, so that
@@ -365,24 +333,29 @@ async def upload_closure_media(
     if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Only staff can upload closure evidence")
 
-    ticket = db.query(Ticket).filter(Ticket.id == uuid.UUID(ticket_id)).first()
+    try:
+        ticket_uuid = uuid.UUID(ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_uuid).first()
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    # A field officer may only attach evidence to their own queue. Department
-    # heads and above oversee the whole city.
-    if current_user.role == "officer" and ticket.assigned_officer_id != uuid.UUID(current_user.id):
-        raise HTTPException(status_code=403, detail="Ticket is not assigned to you")
+    _require_ticket_scope(db, current_user, ticket)
 
     content, ext, content_type = await read_validated_upload(file)
     storage = get_storage()
     key = storage.save_bytes(content, ext, content_type, prefix=f"closures/{ticket_id}")
     url = storage.public_url(key)
-    return {"closure_media_url": url, "url": url, "media_url": url, "key": key}
+    return {"closure_media_url": key, "url": url, "media_url": url, "key": key}
 
 
 # ── Notifications ─────────────────────────────────────────
 
-@app.get("/api/notifications", response_model=List[NotificationOut])
+class NotificationView(NotificationOut):
+    title: str = ""
+
+
+@app.get("/api/notifications", response_model=List[NotificationView])
 def list_notifications(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
     citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000" else None
     return notifications.list_notifications(db, citizen_id)
@@ -400,6 +373,10 @@ def mark_notification_read(
         raise HTTPException(status_code=403, detail="Only citizens can mark notifications read")
     if current_user.id == "00000000-0000-0000-0000-000000000000":
         raise HTTPException(status_code=401, detail="Authorization required")
+    try:
+        uuid.UUID(notification_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Notification not found or already read")
     ok = notifications.mark_read(db, current_user.id, notification_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Notification not found or already read")
@@ -423,9 +400,15 @@ def mark_all_notifications_read(
 # ── Tickets CRUD ─────────────────────────────────────────
 
 @app.get("/api/tickets")
-def list_tickets(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
-    citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000" else None
-    return tickets.list_tickets(db, citizen_id)
+def list_tickets(
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != ANONYMOUS_USER_ID else None
+    department = scope.own_department(db, current_user.id) if current_user.role == "dept_head" else None
+    return tickets.list_tickets(db, citizen_id, department, limit, offset)
 
 
 @app.get("/api/tickets/near", response_model=List[PublicTicketOut])
@@ -484,22 +467,15 @@ def create_ticket(
 # ── Officer endpoints ────────────────────────────────────
 
 @app.get("/api/officers/queue", response_model=List[TicketOut])
-def officer_queue(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
-    if current_user.role not in ("officer", "dept_head", "admin", "super_admin"):
+def officer_queue(
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Officer access required")
-
-    query = db.query(Ticket).filter(Ticket.status.in_(["assigned", "in_progress", "reported"]))
-    # If a real officer UUID matches, filter to their assignments
-    try:
-        officer_uuid = uuid.UUID(current_user.id)
-        officer = db.query(Officer).filter(Officer.id == officer_uuid).first()
-        if officer:
-            query = query.filter(Ticket.assigned_officer_id == officer.id)
-    except ValueError:
-        pass
-
-    ticket_rows = query.order_by(Ticket.priority_score.desc(), Ticket.created_at.asc()).all()
-    return [tickets.serialize_ticket(t) for t in ticket_rows]
+    return tickets.officer_queue(db, current_user.role, current_user.id, limit, offset)
 
 
 # ── Officer management ───────────────────────────────────
@@ -508,7 +484,8 @@ def officer_queue(db: Session = Depends(get_db), current_user: AuthUser = Depend
 def list_officers(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
     if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Officer access required")
-    return officers.list_officers(db)
+    department = scope.own_department(db, current_user.id) if current_user.role == "dept_head" else None
+    return officers.list_officers(db, department)
 
 
 @app.post("/api/officers", response_model=OfficerOut, status_code=201)
@@ -530,7 +507,9 @@ def update_officer(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    return officers.update_officer(db, officer_id, body.is_active, current_user.role, current_user.id)
+    return officers.update_officer(
+        db, officer_id, body.model_dump(), current_user.role, current_user.id
+    )
 
 
 @app.patch("/api/tickets/{ticket_id}/assign", response_model=TicketOut)
@@ -553,8 +532,51 @@ def update_ticket_status(
     return tickets.update_ticket_status(db, ticket_id, body.status, current_user.role, current_user.id)
 
 
+def _ticket_or_404(db: Session, ticket_id: str) -> Ticket:
+    try:
+        uuid.UUID(ticket_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+def _require_ticket_scope(db: Session, user: AuthUser, ticket: Ticket) -> None:
+    """Officers act on their own tickets, department heads on their department's."""
+    if user.role == "officer":
+        if str(ticket.assigned_officer_id) != user.id:
+            raise HTTPException(status_code=403, detail="This ticket is not assigned to you")
+    elif user.role == "dept_head":
+        if not scope.can_view_ticket(db, user.role, user.id, ticket):
+            raise HTTPException(status_code=403, detail="This ticket belongs to another department")
+
+
+def _repair_evidence(ticket: Ticket, submitted: str) -> str:
+    """Check the closure evidence and return what to store."""
+    value = (submitted or "").strip()
+    if not value:
+        raise HTTPException(status_code=400, detail="Add a photo of the finished repair.")
+    key = evidence.media_key(value)
+    if key is None:
+        # A link to somewhere else is kept, but the server never opens it, so
+        # the repair goes to a supervisor.
+        if value.startswith(("http://", "https://")) and len(value) <= 500:
+            return value
+        raise HTTPException(status_code=400, detail="That is not a photo or a web link.")
+    if key == evidence.media_key(ticket.original_media_url):
+        raise HTTPException(status_code=400, detail="This is the photo from the report. Add a new one of the repair.")
+    try:
+        get_storage().read_bytes(key)
+    except Exception:
+        raise HTTPException(status_code=400, detail="That photo could not be found. Upload it again.")
+    return key
+
+
+# A plain function so FastAPI runs the slow repair check off the event loop.
 @app.post("/api/tickets/{ticket_id}/resolve", response_model=TicketOut)
-async def resolve_ticket(
+def resolve_ticket(
     ticket_id: str,
     body: ResolveTicketRequest,
     db: Session = Depends(get_db),
@@ -565,13 +587,33 @@ async def resolve_ticket(
     if runtime.verification_graph is None:
         raise HTTPException(status_code=503, detail="Agent graphs not loaded")
 
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+    stored = _repair_evidence(ticket, body.closure_media_url)
+
+    # Claim the transition so two submissions cannot both run the check.
+    claimed = db.execute(
+        text("""
+            UPDATE tickets
+            SET status = 'resolved', closure_media_url = :media, verification_status = NULL,
+                updated_at = now()
+            WHERE id = :id AND (
+                status IN ('reported', 'assigned', 'in_progress', 'needs_review')
+                OR (status = 'resolved' AND (closure_media_url IS NULL
+                    OR updated_at < now() - interval '10 minutes'))
+            )
+        """),
+        {"media": stored, "id": ticket_id},
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This ticket is already closed or being checked.")
+    db.refresh(ticket)
 
     result = pipeline.run_verification(
-        ticket, body.closure_media_url, runtime.verification_graph, runtime.TicketState, db
+        ticket, stored, runtime.verification_graph, runtime.TicketState, db
     )
+    cache.invalidate_analytics_sync()
     audit.record_audit(
         db,
         user_id=current_user.id,
@@ -586,137 +628,204 @@ async def resolve_ticket(
     return result
 
 
+class ReviewTicketRequest(BaseModel):
+    decision: Literal["approve", "reopen"]
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+@app.post("/api/tickets/{ticket_id}/review", response_model=TicketOut)
+def review_ticket(
+    ticket_id: str,
+    body: ReviewTicketRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """A supervisor settles a repair the check could not verify."""
+    if current_user.role not in ("dept_head", "admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Department head access required")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+
+    approve = body.decision == "approve"
+    note = (body.note or "").strip()
+    reason = "A supervisor checked the repair and approved it." if approve else "A supervisor sent this back for more work."
+    if note:
+        reason = f"{reason} {note}"
+    claimed = db.execute(
+        text("""
+            UPDATE tickets
+            SET status = :status, verification_status = :verification,
+                verification_reason = :reason, updated_at = now()
+            WHERE id = :id AND status = 'needs_review'
+        """),
+        {
+            "status": "verified" if approve else "in_progress",
+            "verification": "verified" if approve else None,
+            "reason": reason,
+            "id": ticket_id,
+        },
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This ticket is not waiting for review.")
+    db.refresh(ticket)
+
+    notifications.notify_status_change(db, ticket)
+    if approve:
+        scoring.reward_verified_report(db, ticket)
+    cache.invalidate_analytics_sync()
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.review",
+        target_table="tickets",
+        record_id=ticket_id,
+        details={"decision": body.decision, "note": note},
+    )
+    return tickets.serialize_ticket(ticket)
+
+
+class SpamRequest(BaseModel):
+    is_spam: bool
+
+
+@app.post("/api/tickets/{ticket_id}/spam", response_model=TicketOut)
+def mark_spam(
+    ticket_id: str,
+    body: SpamRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """A supervisor confirms or clears the spam flag the triage may have set."""
+    if current_user.role not in ("dept_head", "admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Department head access required")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+    ticket.is_spam = body.is_spam
+    db.commit()
+    db.refresh(ticket)
+    if body.is_spam:
+        scoring.penalise_spam_report(db, ticket)
+    cache.invalidate_analytics_sync()
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.spam",
+        target_table="tickets",
+        record_id=ticket_id,
+        details={"is_spam": body.is_spam},
+    )
+    return tickets.serialize_ticket(ticket)
+
+
+@app.post("/api/tickets/{ticket_id}/retry-triage", response_model=TicketOut)
+@limiter.limit("10/minute")
+def retry_triage(
+    request: Request,
+    ticket_id: str,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """Restart a failed, waiting or cut-off triage. Owner or staff."""
+    tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
+    claimed = db.execute(
+        text("""
+            UPDATE tickets SET processing_state = 'pending', updated_at = now()
+            WHERE id = :id AND (
+                processing_state IN ('failed', 'pending')
+                OR (processing_state = 'processing' AND updated_at < now() - :stale)
+            )
+        """),
+        {"id": ticket_id, "stale": queue.STALE_AFTER},
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This report does not need to be sorted again.")
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.retry_triage",
+        target_table="tickets",
+        record_id=ticket_id,
+    )
+    background.add_task(queue.enqueue_triage, ticket_id)
+    return tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
+
+
 # ── Analytics ────────────────────────────────────────────
 
 # ── SSE pipeline ─────────────────────────────────────────
+
+# How long one stream waits for triage before asking the browser to reconnect.
+STREAM_SECONDS = 60
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {_json.dumps(payload)}\n\n"
+
 
 @app.get("/api/tickets/{ticket_id}/process")
 async def process_ticket_sse(
     ticket_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[AuthUser] = Depends(get_optional_user),
+    current_user: AuthUser = Depends(get_current_user),
 ):
-    try:
-        uuid.UUID(ticket_id)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=404, detail="Ticket not found")
+    """Stream a ticket's agent trace as it is written. Owner or staff.
 
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-
-    # Identity gate: when a Bearer token is present, only the owning citizen
-    # (or staff) may watch/trigger the pipeline; 404 hides other citizens'
-    # tickets. Native EventSource clients cannot send Authorization headers,
-    # so anonymous callers keep the capability-URL path — the ticket UUID is
-    # unguessable and the public nearby API no longer leaks full tickets.
-    if current_user is not None and current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000":
-        if ticket.citizen_id is None or str(ticket.citizen_id) != current_user.id:
-            raise HTTPException(status_code=404, detail="Ticket not found")
-
-    # Phase 2.1: SSE is now a *replay* channel, not a runner.
-    # If the pipeline has already run (completed / failed), we
-    # stream the persisted agent_logs back. We do NOT re-run
-    # the graph — that would defeat the point of the worker.
-    # If the pipeline is still pending / processing, we enqueue
-    # and stream a small "still working" event so the client
-    # knows the worker has the ticket; the worker doesn't
-    # push to the SSE channel (no broker between worker and
-    # HTTP), so the client polls /api/tickets/{id} until
-    # processing_state moves to 'completed' and re-opens the
-    # SSE stream if it wants the trace replay.
-    def replay_events() -> list[dict]:
-        events = [
-            {
-                'agent': entry.get('agent'),
-                'action': entry.get('action'),
-                'reasoning': entry.get('reasoning'),
-                'node': entry.get('node'),
-                'status': 'done',
-            }
-            for entry in agent_logs.list_trace(db, ticket_id)
-        ]
-        events.append({
-            'agent': 'Pipeline',
-            'action': 'Complete',
-            'node': 'END',
-            'status': 'done',
-            'result': {
-                'category': ticket.category,
-                'severity': ticket.severity,
-                'priority_score': ticket.priority_score,
-                'status': ticket.status,
-            },
-        })
-        return events
+    Ends with 'Complete', with an error, or, if triage is still going after
+    STREAM_SECONDS, with status 'waiting' so the browser reconnects.
+    """
+    tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
 
     async def event_stream():
-        if ticket.processing_state == "failed":
-            yield f"data: {_json.dumps({
-                'agent': 'Pipeline',
-                'action': 'Failed',
-                'node': 'END',
-                'status': 'error',
-                'reasoning': 'The AI pipeline could not finish this report. Open the report to retry later.',
-            })}\n\n"
-            return
+        yield ": open\n\n"
+        with SessionLocal() as session:
+            state = session.query(Ticket.processing_state).filter(Ticket.id == ticket_id).scalar()
+            if state == "pending":
+                await queue.enqueue_triage(ticket_id)
 
-        if ticket.processing_state == "completed":
-            for payload in replay_events():
-                yield f"data: {_json.dumps(payload)}\n\n"
-            return
-
-        if ticket.processing_state == "pending":
-            try:
-                from app.queue import enqueue_triage
-                await enqueue_triage(str(ticket.id))
-            except Exception:
-                pass
-
-        yield f"data: {_json.dumps({
-            'agent': 'Pipeline',
-            'action': 'Queued — the AI worker will process this ticket shortly.',
-            'node': 'WAIT',
-            'status': 'running',
-        })}\n\n"
-
-        deadline = asyncio.get_running_loop().time() + 90
-        while ticket.processing_state not in ("completed", "failed"):
-            if asyncio.get_running_loop().time() >= deadline:
-                yield f"data: {_json.dumps({
-                    'agent': 'Pipeline',
-                    'action': 'Still processing',
-                    'node': 'END',
-                    'status': 'error',
-                    'reasoning': 'The AI pipeline is taking longer than expected. The report is saved; open it from your dashboard.',
-                })}\n\n"
-                return
-            await asyncio.sleep(0.4)
-            try:
-                db.expire(ticket)
-                db.refresh(ticket)
-            except Exception:
-                yield f"data: {_json.dumps({
-                    'agent': 'Pipeline',
-                    'action': 'Disconnected',
-                    'node': 'END',
-                    'status': 'error',
-                    'reasoning': 'The pipeline status could not be refreshed. Open the report to check its current state.',
-                })}\n\n"
-                return
-
-        if ticket.processing_state == "failed":
-            yield f"data: {_json.dumps({
-                'agent': 'Pipeline',
-                'action': 'Failed',
-                'node': 'END',
-                'status': 'error',
-                'reasoning': 'The AI pipeline could not finish this report. Open the report to retry later.',
-            })}\n\n"
-            return
-
-        for payload in replay_events():
-            yield f"data: {_json.dumps(payload)}\n\n"
+            sent: set[str] = set()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + STREAM_SECONDS
+            while True:
+                session.rollback()  # start a fresh read
+                ticket = session.query(Ticket).filter(Ticket.id == ticket_id).first()
+                if ticket is None:
+                    yield _sse({"agent": "Pipeline", "node": "END", "status": "error",
+                                "reasoning": "This report no longer exists."})
+                    return
+                # Read the state before the rows, so a finished run is complete.
+                state = ticket.processing_state
+                for entry in agent_logs.list_trace(session, ticket_id):
+                    if entry["id"] not in sent:
+                        sent.add(entry["id"])
+                        yield _sse({
+                            "id": entry["id"],
+                            "agent": entry["agent"], "action": entry["action"],
+                            "reasoning": entry["reasoning"], "node": entry["node"],
+                            "status": "done",
+                        })
+                if state == "completed":
+                    yield _sse({
+                        "agent": "Pipeline", "action": "Complete", "node": "END", "status": "done",
+                        "result": {
+                            "category": ticket.category,
+                            "severity": ticket.severity,
+                            "priority_score": ticket.priority_score,
+                            "status": ticket.status,
+                        },
+                    })
+                    return
+                if state == "failed":
+                    yield _sse({"agent": "Pipeline", "action": "Failed", "node": "END", "status": "error",
+                                "reasoning": "We could not finish sorting this report. It is saved; you can try again."})
+                    return
+                if loop.time() >= deadline:
+                    yield _sse({"agent": "Pipeline", "action": "Still working", "node": "WAIT", "status": "waiting"})
+                    return
+                session.rollback()  # do not hold a connection while waiting
+                await asyncio.sleep(0.5)
 
     return StreamingResponse(
         event_stream(),
@@ -735,76 +844,68 @@ def delete_ticket(
 
 
 @app.get("/api/me", response_model=MeResponse)
-def get_me(current_user: AuthUser = Depends(get_current_user)):
+def get_me(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
+    department = officer_status = None
+    if current_user.id != ANONYMOUS_USER_ID:
+        officer = db.query(Officer).filter(Officer.id == uuid.UUID(current_user.id)).first()
+        if officer:
+            department = officer.department
+            officer_status = "active" if officer.is_active else "inactive"
+        else:
+            request = officers.latest_staff_request(db, current_user.id)
+            if request and request.status == "pending":
+                department, officer_status = request.department, "pending"
     return {
         "id": current_user.id,
         "role": current_user.role,
         "email": current_user.email,
         "phone": current_user.phone,
         "name": current_user.name,
+        "department": department,
+        "officer_status": officer_status,
     }
 
 
 # ── Account Linking ───────────────────────────────────────
 
 class LinkPhoneRequest(BaseModel):
-    phone: str = Field(..., pattern=r"^\+?[1-9]\d{1,14}$", description="Phone number in E.164 format")
+    phone: str
+    code: Optional[str] = None  # leave out to have one sent
 
     @field_validator("phone")
     @classmethod
     def normalize_phone(cls, v: str) -> str:
-        """Normalize phone to E.164 format without leading +."""
-        v = v.strip()
-        if v.startswith("+"):
-            v = v[1:]
-        if v.startswith("whatsapp:"):
-            v = v[9:]
-        return v
+        """Normalize to "+<country code><number>", the form WhatsApp uses."""
+        v = re.sub(r"^whatsapp:|[\s\-()]", "", v.strip())
+        if not re.fullmatch(r"\+?[1-9]\d{7,14}", v):
+            raise ValueError("Enter the number with its country code, for example +91 98765 43210")
+        return "+" + v.lstrip("+")
 
 
 @app.post("/api/citizen/link-phone")
-def link_phone(
+@limiter.limit("5/minute")
+async def link_phone(
+    request: Request,
     body: LinkPhoneRequest,
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Link a phone number to the current citizen account.
+    """Link a WhatsApp number to the current citizen account.
 
-    If the phone number belongs to an existing WhatsApp-only citizen,
-    that citizen's tickets and data are merged into the current account.
+    Without a code, sends one to the number. With the code, links it and brings
+    across the reports filed from that number.
     """
-    if current_user.role != "citizen" or current_user.id == "00000000-0000-0000-0000-000000000000":
+    if current_user.role != "citizen" or current_user.id == ANONYMOUS_USER_ID:
         raise HTTPException(status_code=403, detail="Only authenticated citizens can link phone numbers")
 
-    citizen_uuid = uuid.UUID(current_user.id)
-    citizen = db.query(Citizen).filter(Citizen.id == citizen_uuid).first()
+    citizen = db.query(Citizen).filter(Citizen.id == uuid.UUID(current_user.id)).first()
     if not citizen:
         raise HTTPException(status_code=404, detail="Citizen not found")
-
-    # Check if this phone is already linked to another citizen
-    existing = db.query(Citizen).filter(
-        Citizen.phone == body.phone,
-        Citizen.merged_into_id.is_(None),
-        Citizen.id != citizen_uuid
-    ).first()
-
-    if existing:
-        # Merge the existing WhatsApp citizen into this one
-        from app.auth.deps import _merge_citizens
-        merged = _merge_citizens(db, existing, citizen_uuid, citizen.email, {"name": citizen.name})
-        return {
-            "status": "merged",
-            "message": f"Linked phone and merged {merged.id} WhatsApp account",
-            "tickets_merged": True,
-        }
-
-    # No existing citizen with this phone - just update current citizen
     if citizen.phone:
         raise HTTPException(status_code=400, detail="Phone number already linked to this account")
-
-    citizen.phone = body.phone
-    db.commit()
-    return {"status": "linked", "message": "Phone number linked successfully"}
+    if not body.code:
+        return await phone_link.send_code(db, citizen.id, body.phone)
+    return phone_link.confirm(db, citizen, body.phone, body.code.strip())
 
 
 # ── Audit trail ─────────────────────────────────────────
@@ -812,12 +913,17 @@ def link_phone(
 @app.get("/api/audit", response_model=List[AuditOut])
 def list_audit(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    action: Optional[str] = None,
+    target_table: Optional[str] = None,
+    user_id: Optional[uuid.UUID] = None,
+    record_id: Optional[uuid.UUID] = None,
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
     if current_user.role not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Admin access required")
-    return audit.list_audit(db, limit)
+    return audit.list_audit(db, limit, offset, action, target_table, user_id, record_id)
 
 
 # ── SLA configuration (Phase 4) ──────────────────────────────
@@ -853,18 +959,17 @@ def update_sla(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Staff-only. Updates the per-category SLA map.
+    """Admins only. Updates the per-category SLA map.
 
-    Reuses the same `STAFF_ROLES` guard as the other privileged
-    endpoints (Phase 0 commitment: server-side RBAC is the only
-    access control — frontend hidden-nav is a UX hint, not a
-    gate). The audit log entry records the before/after so the
+    The audit log entry records the before/after so the
     change is reviewable.
     """
-    if current_user.role not in STAFF_ROLES:
-        raise HTTPException(status_code=403, detail="Staff access required")
+    if current_user.role not in MANAGER_ROLES:
+        raise HTTPException(status_code=403, detail="Admin or super_admin role required")
     previous_map = sla_service.get_sla_map(db)
-    updated_map = sla_service.upsert_sla_map(db, body.minutes_by_category)
+    # New times apply to reports filed or re-sorted from now on. Open tickets
+    # keep the deadline the resident was already shown.
+    updated_map = sla_service.upsert_sla_map(db, {**previous_map, **body.minutes_by_category})
     audit.record_audit(
         db,
         user_id=current_user.id,

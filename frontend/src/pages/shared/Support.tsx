@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { apiFetch } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import type { WardHealthRow } from '../../lib/uhs';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import {
   HelpCircle, ChevronDown, ChevronRight, Mail, MessageCircle, ExternalLink,
-  FileText, LifeBuoy, AlertTriangle, Map, User
+  FileText, LifeBuoy, AlertTriangle, Map, User, Phone
 } from 'lucide-react';
 
 /**
@@ -17,41 +20,55 @@ import {
 const FAQ_ITEMS = [
   {
     q: 'How do I report a civic issue?',
-    a: 'Go to Report an issue, add a short description, attach a photo if you have one, and drop a pin on the map. You can also submit reports over WhatsApp. You will need to sign in with Google to track your report afterwards.',
+    a: 'Sign in (with Google, or with an email and password), choose Report an issue, pick a category, describe the problem, add a photo if you have one, and mark the spot on the map. WhatsApp reporting works only where it has been set up for this site.',
   },
   {
     q: 'What types of issues can I report?',
-    a: 'UrbanPulse accepts reports for potholes, broken streetlights, water leaks, sewage overflows, garbage dumping, broken signage, road damage, and other civic infrastructure problems.',
+    a: 'Roads and potholes, water leaks, garbage and sanitation, streetlights and electrical faults, and broken signs or other hazards.',
   },
   {
     q: 'How is the priority of my report determined?',
-    a: 'The AI pipeline scores the severity of your report and sets a priority automatically. Higher priority reports appear first in the officer queue, so the worst problems are picked up earliest.',
+    a: 'Severity is scored automatically and sets a priority from 1 to 3. If the AI is unavailable, simple rules are used and the report says so. Higher priority reports are listed first for officers.',
   },
   {
     q: 'Can I track the status of my report?',
-    a: 'Yes. Every report gets a ticket ID. From your dashboard you can see the current stage, a plain-language note on what happens next, and how long is left against the target time.',
+    a: 'Yes. Your dashboard lists every report with its stage and the time left against its target, and Notifications records each change. A report past its target is marked overdue, then escalated.',
   },
   {
     q: 'What is the Urban Health Score (UHS)?',
-    a: 'UHS is a 0–100 score for each ward. It moves as issues are triaged and verified, so a falling score means a ward is under more strain and needs attention.',
+    a: 'A 0–100 score for each area, worked out from its reports in the last 90 days plus older ones still open: half is the share fixed, half is the share not open past the deadline. Areas with fewer than 5 reports have no score yet.',
   },
   {
     q: 'What happens after I file a report?',
-    a: 'The pipeline classifies the issue, checks for duplicates, scores the priority, and assigns it to the right department and an available field officer. You can follow each stage from your dashboard.',
+    a: 'It is sorted, checked for duplicates, given a priority and sent to a department and an officer. When the officer marks it fixed, the repair is checked; if the check cannot be done automatically a person reviews it before it counts as verified.',
   },
 ];
 
-const QUICK_LINKS = [
-  { label: 'Report an issue', path: '/auth/citizen-login', icon: AlertTriangle, desc: 'Submit a new civic issue (sign-in required)' },
-  { label: 'My dashboard', path: '/citizen', icon: User, desc: 'Track your active reports' },
-  { label: 'City incident map', path: '/public-map', icon: Map, desc: 'See what is open across the city' },
-  { label: 'Settings', path: '/settings', icon: FileText, desc: 'Manage your account' },
-];
+const ISSUES_URL = 'https://github.com/vedantsaikhede21/urbanpulse/issues';
+/** Set at build time once somebody actually reads the mailbox. */
+const SUPPORT_EMAIL = ((import.meta as any).env.VITE_SUPPORT_EMAIL as string | undefined)?.trim();
 
 export const Support: React.FC = () => {
   useDocumentTitle('Support');
   const breadcrumbs = useBreadcrumbs();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const [areas, setAreas] = useState<WardHealthRow[] | null>(null);
+  const { user, role } = useAuth();
+  const isStaff = Boolean(user) && role !== 'citizen';
+
+  useEffect(() => {
+    apiFetch('/api/analytics/wards')
+      .then(res => (res.ok ? res.json() : []))
+      .then(setAreas)
+      .catch(() => setAreas([]));
+  }, []);
+
+  const quickLinks = [
+    { label: 'Report an issue', path: role === 'citizen' ? '/citizen/report' : '/auth/citizen-login', icon: AlertTriangle, desc: 'Submit a new civic issue (sign-in required)' },
+    { label: 'My dashboard', path: isStaff ? '/auth/post-login' : user ? '/citizen' : '/auth/citizen-login', icon: User, desc: 'Track your reports' },
+    { label: 'City incident map', path: '/public-map', icon: Map, desc: 'See what is open across the city' },
+    { label: 'Settings', path: '/settings', icon: FileText, desc: 'Manage your account' },
+  ];
 
   const toggleFaq = (index: number) => {
     setOpenIndex(openIndex === index ? null : index);
@@ -68,7 +85,7 @@ export const Support: React.FC = () => {
           <h1 className="text-xl font-serif italic font-bold">Help & Support</h1>
         </div>
         <p className="text-text-secondary text-xs max-w-2xl">
-          Find answers to common questions, learn how the platform works, or reach out to the support team.
+          Answers to common questions, how the platform works, and who to contact.
         </p>
       </section>
 
@@ -124,9 +141,9 @@ export const Support: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-          {QUICK_LINKS.map((link) => (
+          {quickLinks.map((link) => (
             <Link
-              key={link.path}
+              key={link.label}
               to={link.path}
               className="bg-surface-card border border-border-default/60 p-4 rounded hover:border-brand-lime/20 transition-all duration-300 group"
             >
@@ -146,64 +163,71 @@ export const Support: React.FC = () => {
           <div className="w-8 h-8 rounded bg-brand-soft flex items-center justify-center text-brand-lime">
             <Mail size={18} />
           </div>
-          <h2 className="font-serif italic font-bold text-lg">Contact Support</h2>
+          <h2 className="font-serif italic font-bold text-lg">Contact</h2>
         </div>
 
         <div className="bg-surface-card border border-border-default rounded-lg p-5 space-y-4">
-          <p className="text-text-secondary text-sm leading-relaxed">
-            For technical issues, account questions, or feedback about the platform, email us
-            directly. We read every message.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <a
-              href="mailto:support@urbanpulse.ai?subject=UrbanPulse%20support%20request"
-              className="flex min-h-[44px] items-start gap-3 rounded border border-border-default bg-surface-raised p-4 transition-colors hover:border-brand-lime/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime"
-            >
-              <div className="w-8 h-8 rounded bg-brand-soft flex items-center justify-center text-brand-lime shrink-0">
-                <Mail size={16} aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs font-bold text-foreground mb-0.5">Email support</h3>
-                <p className="text-text-secondary text-xs font-mono break-all">support@urbanpulse.ai</p>
-              </div>
-            </a>
-            <a
-              href="mailto:feedback@urbanpulse.ai?subject=UrbanPulse%20feedback"
-              className="flex min-h-[44px] items-start gap-3 rounded border border-border-default bg-surface-raised p-4 transition-colors hover:border-brand-lime/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime"
-            >
-              <div className="w-8 h-8 rounded bg-brand-soft flex items-center justify-center text-brand-lime shrink-0">
-                <MessageCircle size={16} aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs font-bold text-foreground mb-0.5">Send feedback</h3>
-                <p className="text-text-secondary text-xs font-mono break-all">feedback@urbanpulse.ai</p>
-              </div>
-            </a>
-          </div>
-
           <div className="rounded border border-status-progress/30 bg-status-progress/10 p-3 flex items-start gap-3">
             <AlertTriangle size={14} className="text-status-progress shrink-0 mt-0.5" aria-hidden="true" />
             <p className="text-status-progress text-xs leading-relaxed">
-              For urgent infrastructure hazards involving immediate safety risks (active gas leaks,
-              collapsing structures, electrical fires), please contact local emergency services
-              first. Do not wait for a report to be processed.
+              For an immediate danger (gas leak, collapse, electrical fire) call{' '}
+              <a href="tel:112" className="underline">112</a> first. A report here is not an emergency call.
             </p>
           </div>
-        </div>
-      </section>
 
-      {/* Feedback */}
-      <section className="rounded-lg border border-border-default bg-surface-card p-5 text-center space-y-2">
-        <p className="text-text-secondary text-sm">
-          Found a bug or have a suggestion? We act on both.
-        </p>
-        <a
-          href="mailto:feedback@urbanpulse.ai?subject=UrbanPulse%20feedback"
-          className="focus-ring inline-flex h-11 items-center rounded-md px-3 text-sm font-medium text-brand-lime hover:underline"
-        >
-          Send us an email
-        </a>
+          <div>
+            <h3 className="text-sm font-semibold mb-1">Your municipal corporation</h3>
+            <p className="text-text-secondary text-xs mb-3">
+              These are the civic bodies' own helplines. UrbanPulse does not answer them.
+            </p>
+            {areas === null ? (
+              <p className="text-xs text-text-tertiary">Loading…</p>
+            ) : areas.length === 0 ? (
+              <p className="text-xs text-text-tertiary">Helplines could not be loaded right now.</p>
+            ) : (
+              <ul className="space-y-2">
+                {areas.filter(a => a.civic_body).map(a => (
+                  <li key={a.id} className="text-xs text-text-secondary">
+                    <span className="font-semibold text-foreground">{a.name}</span>: {a.civic_body}
+                    <span className="ml-2 inline-flex items-center gap-2">
+                      <Phone size={11} aria-hidden="true" />
+                      {a.helplines.map(n => <a key={n} href={`tel:${n}`} className="underline hover:text-brand-lime">{n}</a>)}
+                    </span>
+                    {a.note && <span className="block text-text-tertiary">{a.note}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="border-t border-border-default pt-4">
+            <h3 className="text-sm font-semibold mb-1">About this website</h3>
+            <p className="text-text-secondary text-xs mb-3 leading-relaxed">
+              UrbanPulse has no staffed support desk. Report a bug or suggest a change on the
+              project's public issue tracker (needs a GitHub account; do not post personal details).
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <a
+                href={ISSUES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="focus-ring inline-flex h-11 items-center gap-2 rounded border border-border-default bg-surface-raised px-4 text-xs font-semibold hover:border-brand-lime/30"
+              >
+                <MessageCircle size={16} aria-hidden="true" />
+                Open the issue tracker
+              </a>
+              {SUPPORT_EMAIL && (
+                <a
+                  href={`mailto:${SUPPORT_EMAIL}?subject=UrbanPulse%20support%20request`}
+                  className="focus-ring inline-flex h-11 items-center gap-2 rounded border border-border-default bg-surface-raised px-4 text-xs font-semibold hover:border-brand-lime/30"
+                >
+                  <Mail size={16} aria-hidden="true" />
+                  Email {SUPPORT_EMAIL}
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
     </div>

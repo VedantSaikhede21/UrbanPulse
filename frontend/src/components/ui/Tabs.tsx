@@ -19,19 +19,41 @@ const useTabsContext = () => {
 
 export interface TabsProps {
   defaultValue: string;
+  /** Pass to control the open tab from outside, e.g. from the URL. */
+  value?: string;
   variant?: TabsVariant;
   onChange?: (value: string) => void;
   children: React.ReactNode;
   className?: string;
 }
 
-export function Tabs({ defaultValue, variant = 'underline', onChange, children, className = '' }: TabsProps) {
-  const [activeTab, setActiveTab] = useState(defaultValue);
+export function Tabs({ defaultValue, value: controlled, variant = 'underline', onChange, children, className = '' }: TabsProps) {
+  const [ownTab, setActiveTab] = useState(defaultValue);
+  const activeTab = controlled ?? ownTab;
   const tabsId = useId();
 
   const handleTabChange = (value: string) => {
     setActiveTab(value);
     onChange?.(value);
+  };
+
+  const isA = (child: React.ReactNode, name: string) =>
+    React.isValidElement(child) && (child.type as React.ComponentType<any>).displayName === name;
+
+  // Arrow keys move between tabs; only the open tab is in the Tab order.
+  const moveFocus = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([disabled])'));
+    const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    const next = e.key === 'ArrowRight' ? (i + 1) % tabs.length
+      : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? tabs.length - 1
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
   };
 
   const variantClasses = {
@@ -46,22 +68,17 @@ export function Tabs({ defaultValue, variant = 'underline', onChange, children, 
         <div
           role="tablist"
           aria-orientation="horizontal"
+          onKeyDown={moveFocus}
           className={`flex gap-1 overflow-x-auto scrollbar-thin ${variantClasses[variant]}`}
         >
-          {React.Children.map(children, (child) => {
-            if (React.isValidElement(child) && (child.type as React.ComponentType<any>).displayName === 'TabList') {
-              return React.cloneElement(child as React.ReactElement<any>, { variant });
-            }
-            return child;
-          })}
+          {React.Children.map(children, (child) => (isA(child, 'TabList')
+            ? React.cloneElement(child as React.ReactElement<any>, { variant })
+            : null))}
         </div>
         <div className="mt-4">
-          {React.Children.map(children, (child) => {
-            if (React.isValidElement(child) && (child.type as React.ComponentType<any>).displayName === 'TabPanel') {
-              return React.cloneElement(child as React.ReactElement<any>, { activeTab });
-            }
-            return child;
-          })}
+          {React.Children.map(children, (child) => (isA(child, 'TabPanel')
+            ? React.cloneElement(child as React.ReactElement<any>, { activeTab })
+            : null))}
         </div>
       </div>
     </TabsContext.Provider>

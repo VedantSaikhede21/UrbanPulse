@@ -44,7 +44,7 @@ fi
 echo "4. Testing API endpoints..."
 
 # Test nearby tickets endpoint (public)
-if curl -sf "$BACKEND_URL/api/tickets/near?latitude=12.9715&longitude=77.5945&radius_meters=1000" | grep -q '\['; then
+if curl -sf "$BACKEND_URL/api/tickets/near?latitude=19.0330&longitude=73.0298&radius_meters=1000" | grep -q '\['; then
     echo "   ✅ /api/tickets/near responds"
 else
     echo "   ❌ /api/tickets/near failed"
@@ -59,11 +59,13 @@ else
     exit 1
 fi
 
-# Test demo seed endpoint (dev only)
-if curl -sf -X POST "$BACKEND_URL/api/demo/seed" -H "Content-Type: application/json" | grep -q "status"; then
-    echo "   ✅ /api/demo/seed works (dev mode)"
+# Re-seeding wipes the database, so it must refuse a caller who is not signed in.
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BACKEND_URL/api/demo/seed")
+if [ "$code" = 401 ]; then
+    echo "   ✅ /api/demo/seed refuses anonymous callers"
 else
-    echo "   ⚠️  /api/demo/seed not available (production mode)"
+    echo "   ❌ /api/demo/seed answered $code to an anonymous caller"
+    exit 1
 fi
 
 echo ""

@@ -12,7 +12,7 @@ Handles:
 import hmac
 import hashlib
 import base64
-from urllib.parse import urlencode
+from urllib.parse import urlparse
 from typing import Optional, List, Dict, Any
 from fastapi import Request
 
@@ -28,12 +28,13 @@ FILE_SIGNATURES = {
     ".jpeg": [b"\xFF\xD8\xFF"],
     ".png": [b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A"],
     ".webp": [b"RIFF"],
-    ".mp4": [b"\x00\x00\x00\x18ftypmp4", b"\x00\x00\x00\x1Cftypmp4", b"\x00\x00\x00\x20ftypmp4"],
-    ".mov": [b"\x00\x00\x00\x14ftypqt"],
+    ".mp4": [b"ftyp"],
+    ".mov": [b"ftyp"],
     ".webm": [b"\x1A\x45\xDF\xA3"],
     ".mp3": [b"ID3", b"\xFF\xFB", b"\xFF\xF3", b"\xFF\xF2"],
     ".wav": [b"RIFF"],
-    ".m4a": [b"\x00\x00\x00\x18ftypM4A", b"\x00\x00\x00\x1CftypM4A"],
+    ".m4a": [b"ftyp"],
+    ".avif": [b"ftyp"],
     ".ogg": [b"OggS"],
     ".pdf": [b"%PDF"],
 }
@@ -58,11 +59,26 @@ def validate_file_signature(content: bytes, ext: str) -> bool:
     if ext.lower() == ".ogg":
         return header.startswith(b"OggS")
 
+    # MP4-family files open with a box whose size varies by recorder (Safari's
+    # differs from Android's), followed by "ftyp".
+    if signatures == [b"ftyp"]:
+        return header[4:8] == b"ftyp"
+
     # Check other signatures
     for sig in signatures:
         if header.startswith(sig):
             return True
     return False
+
+
+MAX_MEDIA_BYTES = 20 * 1024 * 1024
+
+# WhatsApp voice notes arrive as "audio/ogg; codecs=opus".
+MEDIA_EXTENSIONS = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+    "video/mp4": ".mp4",
+    "audio/ogg": ".ogg", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/mp4": ".m4a",
+}
 
 
 class TwilioService:
@@ -81,6 +97,9 @@ class TwilioService:
             self._client = httpx.AsyncClient(
                 auth=(self.account_sid, self.auth_token),
                 timeout=30.0,
+                # Media links redirect to a CDN. httpx drops the credentials on
+                # the way to another host.
+                follow_redirects=True,
             )
         return self._client
 
@@ -106,21 +125,25 @@ class TwilioService:
         if not signature:
             return False
 
-        # Build the string to sign: full URL + sorted form params
-        # Twilio uses the full URL including query string
-        sorted_params = sorted(form_data.items())
-        data_string = url + urlencode(sorted_params)
+        # Twilio signs the full URL followed by each POST field's name and
+        # value, in name order, with nothing between them. Behind a proxy we see
+        # an internal URL, so also try the public one it forwarded.
+        fields = "".join(f"{k}{v}" for k, v in sorted(form_data.items()))
+        urls = [str(url)]
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+        proto = request.headers.get("x-forwarded-proto")
+        if host and proto:
+            parsed = urlparse(str(url))
+            query = f"?{parsed.query}" if parsed.query else ""
+            urls.append(f"{proto.split(',')[0].strip()}://{host.split(',')[0].strip()}{parsed.path}{query}")
 
-        # Compute HMAC-SHA1
-        expected_sig = base64.b64encode(
-            hmac.new(
-                self.auth_token.encode("utf-8"),
-                data_string.encode("utf-8"),
-                hashlib.sha1
-            ).digest()
-        ).decode("utf-8")
-
-        return hmac.compare_digest(signature, expected_sig)
+        for candidate in urls:
+            expected = base64.b64encode(
+                hmac.new(self.auth_token.encode("utf-8"), (candidate + fields).encode("utf-8"), hashlib.sha1).digest()
+            )
+            if hmac.compare_digest(signature.encode("utf-8"), expected):
+                return True
+        return False
 
     async def download_media(self, media_url: str, media_content_type: str) -> Optional[str]:
         """
@@ -136,22 +159,22 @@ class TwilioService:
 
         logger = structlog.get_logger(__name__)
 
+        media_content_type = (media_content_type or "").split(";")[0].strip().lower()
+        ext = MEDIA_EXTENSIONS.get(media_content_type)
+        parsed = urlparse(media_url)
+        host = parsed.hostname or ""
+        # Our account credentials go with this request, so only Twilio gets it.
+        if ext is None or parsed.scheme != "https" or not (host == "twilio.com" or host.endswith(".twilio.com")):
+            logger.warning("media_refused", content_type=media_content_type, host=host)
+            return None
+
         try:
             # Twilio media URLs require auth
             resp = await self.client.get(media_url)
             resp.raise_for_status()
-
-            # Determine file extension from content type
-            ext_map = {
-                "image/jpeg": ".jpg",
-                "image/png": ".png",
-                "image/webp": ".webp",
-                "video/mp4": ".mp4",
-                "audio/ogg": ".ogg",
-                "audio/webm": ".webm",
-                "audio/mpeg": ".mp3",
-            }
-            ext = ext_map.get(media_content_type, ".bin")
+            if len(resp.content) > MAX_MEDIA_BYTES:
+                logger.warning("media_too_large", size=len(resp.content), media_url=media_url)
+                return None
 
             # Validate file signature BEFORE handing to storage.
             # Same security check as the upload endpoint; reusing
@@ -178,7 +201,7 @@ class TwilioService:
             # backend. The returned key is what the caller (the
             # WhatsApp webhook) stores in the database.
             storage = get_storage()
-            key = storage.save_bytes(payload, ext, payload_type, prefix="twilio")
+            key = storage.save_bytes(payload, MEDIA_EXTENSIONS[payload_type], payload_type, prefix="twilio")
             return key
 
         except Exception as e:
@@ -234,7 +257,10 @@ class TwilioService:
 
         # Parse media (Twilio sends NumMedia, MediaUrl0, MediaContentType0, etc.)
         media = []
-        num_media = int(form_data.get("NumMedia", "0"))
+        try:
+            num_media = min(int(form_data.get("NumMedia", "0")), 10)
+        except ValueError:
+            num_media = 0
         for i in range(num_media):
             media_url = form_data.get(f"MediaUrl{i}")
             media_content_type = form_data.get(f"MediaContentType{i}")

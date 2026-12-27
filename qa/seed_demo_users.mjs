@@ -6,8 +6,8 @@
  * Supabase has mailer_autoconfirm=true, so these accounts are usable
  * immediately with no confirmation click.
  *
- * Passwords are generated per run unless QA_USERS_JSON supplies them, and are
- * written to a gitignored file rather than printed here.
+ * The password comes from QA_DEMO_PASSWORD (or QA_PW_<ROLE> per account) and is
+ * written with the emails to a gitignored file rather than printed here.
  *
  * Usage:  node qa/seed_demo_users.mjs
  */
@@ -31,12 +31,6 @@ if (!SUPABASE_URL || !ANON) {
   process.exit(2);
 }
 
-// Fixed password on purpose. These are throwaway demo credentials for a live
-// demo that someone else has to type under pressure, and a random password
-// would be unusable (and unrecoverable without the service-role key, which is
-// sealed on Railway). Override with QA_PW_<ROLE> if you want a different one.
-const FIXED_PW = process.env.QA_DEMO_PASSWORD || 'UrbanPulse@2026';
-
 // role is written into user_metadata; app/auth/deps.py reads the staff role
 // from the officers table, so the citizen's metadata only needs to say citizen.
 const USERS = [
@@ -47,10 +41,16 @@ const USERS = [
   { email: 'superadmin@urbanpulse.demo', name: 'Karthik Rao', role: 'super_admin' },
 ];
 
+const passwordFor = u => process.env[`QA_PW_${u.role.toUpperCase()}`] || process.env.QA_DEMO_PASSWORD;
+if (!USERS.every(passwordFor)) {
+  console.error('Set QA_DEMO_PASSWORD (or QA_PW_<ROLE> for every role) before running this script.');
+  process.exit(2);
+}
+
 const results = [];
 
 for (const u of USERS) {
-  const pw = process.env[`QA_PW_${u.role.toUpperCase()}`] || FIXED_PW;
+  const pw = passwordFor(u);
 
   // Create via the PUBLIC signup endpoint. The admin endpoint needs the
   // service-role key, which is deliberately sealed on Railway and absent from

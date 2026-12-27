@@ -229,8 +229,8 @@ def test_citizen_creates_report_linked_to_own_auth_id(client, db_engine, test_ci
             "category": "Roads & Potholes",
             "severity": "medium",
             "description": "Test pothole near the demo bus stop.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -255,8 +255,8 @@ def test_malformed_sub_cannot_create_unowned_ticket(client, db_engine, test_citi
             "category": "Roads & Potholes",
             "severity": "medium",
             "description": "Must never be created.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -279,8 +279,8 @@ def test_citizen_sees_only_own_tickets(client, db_engine, test_citizen):
                 "category": "Water Leak",
                 "severity": "low",
                 "description": f"Test leak {i}.",
-                "latitude": 12.9715 + i * 0.001,
-                "longitude": 77.5945,
+                "latitude": 19.0330 + i * 0.001,
+                "longitude": 73.0650,
                 "status": "reported",
                 "priority_score": 1,
             },
@@ -315,8 +315,8 @@ def test_citizen_cannot_read_another_citizens_ticket(client, db_engine, test_cit
                 "category": "Water Leak",
                 "severity": "low",
                 "description": "Other citizen ticket.",
-                "latitude": 12.9715,
-                "longitude": 77.5945,
+                "latitude": 19.0330,
+                "longitude": 73.0650,
                 "status": "reported",
                 "priority_score": 1,
             },
@@ -365,8 +365,8 @@ def test_citizen_cannot_use_staff_endpoints(client, db_engine, test_citizen):
             "category": "Roads & Potholes",
             "severity": "medium",
             "description": "Staff boundary probe.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -397,6 +397,8 @@ def test_officer_sees_open_queue(client, db_engine, test_citizen):
     # truth) — a bare JWT claim is not enough. Provision the row first,
     # and create our own open ticket so the test never depends on the
     # demo-DB contents.
+    from conftest import delete_officer, provision_officer
+
     officer_id = str(uuid.uuid4())
     token = _mint_token(officer_id, "officer.demo@bbmp.gov.in", "officer")
     test_citizen["token"] = _mint_token(test_citizen["id"], test_citizen["email"], "citizen")
@@ -416,8 +418,8 @@ def test_officer_sees_open_queue(client, db_engine, test_citizen):
                 "category": "Roads & Potholes",
                 "severity": "medium",
                 "description": "Queue visibility probe.",
-                "latitude": 12.9715,
-                "longitude": 77.5945,
+                "latitude": 19.0330,
+                "longitude": 73.0650,
                 "status": "reported",
                 "priority_score": 2,
             },
@@ -425,18 +427,21 @@ def test_officer_sees_open_queue(client, db_engine, test_citizen):
         assert res.status_code == 201
         mine = res.json()["id"]
 
+        admin_id = str(uuid.uuid4())
+        provision_officer(db_engine, admin_id, "admin", "Assigning Admin")
         res = client.patch(
             f"/api/tickets/{mine}/assign",
-            headers=_auth_headers(token),
+            headers=_auth_headers(_mint_token(admin_id, "admin.demo@bbmp.gov.in", "admin")),
             json={"officer_id": officer_id},
         )
         assert res.status_code == 200
+        delete_officer(db_engine, admin_id)
 
         res = client.get("/api/officers/queue", headers=_auth_headers(token))
         assert res.status_code == 200
         tickets = res.json()
         assert len(tickets) > 0
-        assert all(t["status"] in ("reported", "assigned", "in_progress") for t in tickets)
+        assert all(t["status"] in ("reported", "assigned", "in_progress", "needs_review") for t in tickets)
         assert mine in {t["id"] for t in tickets}
     finally:
         with db_engine.begin() as conn:
@@ -460,8 +465,8 @@ def test_officer_queue_filtered_to_assigned_officer(client, db_engine, test_citi
                 "category": "Garbage & Sanitation",
                 "severity": "low",
                 "description": "Assignment filter probe.",
-                "latitude": 12.9715,
-                "longitude": 77.5945,
+                "latitude": 19.0330,
+                "longitude": 73.0650,
                 "status": "reported",
                 "priority_score": 1,
             },
@@ -469,12 +474,15 @@ def test_officer_queue_filtered_to_assigned_officer(client, db_engine, test_citi
         assert res.status_code == 201
         mine = res.json()["id"]
 
+        admin_id = str(uuid.uuid4())
+        provision_officer(db_engine, admin_id, "admin", "Assigning Admin")
         res = client.patch(
             f"/api/tickets/{mine}/assign",
-            headers=_auth_headers(token),
+            headers=_auth_headers(_mint_token(admin_id, "admin.demo@bbmp.gov.in", "admin")),
             json={"officer_id": officer_id},
         )
         assert res.status_code == 200
+        delete_officer(db_engine, admin_id)
 
         res = client.get("/api/officers/queue", headers=_auth_headers(token))
         assert res.status_code == 200

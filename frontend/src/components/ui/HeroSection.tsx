@@ -19,7 +19,7 @@ const pipelineStages = [
   { id: 'assigned', label: 'Assigned to Department', time: '9:22 AM', icon: Wrench, evidence: 'Officer: Roads Dept, Navi Mumbai' },
   { id: 'fixed', label: 'Repaired', time: '11:47 AM', icon: Wrench, isClimax: true, evidence: 'Repair photo uploaded' },
   { id: 'verified', label: 'Verified', time: '11:49 AM', icon: CheckCircle2, evidence: 'Before/after match confirmed' },
-  { id: 'notified', label: 'Citizen Notified', time: '11:51 AM', icon: Bell, evidence: 'SMS sent · Citizen confirmed' },
+  { id: 'notified', label: 'Citizen Notified', time: '11:51 AM', icon: Bell, evidence: 'In-app notification' },
 ];
 
 const allStages = [...beforeStages, ...pipelineStages];
@@ -69,11 +69,6 @@ function RepairedSVG({ label }: { label: string }) {
       <text x="60" y="72" textAnchor="middle" fill="#d1d5db" fontSize="8" fontFamily="ui-monospace, monospace">{label}</text>
     </svg>
   );
-}
-
-function formatDate() {
-  const d = new Date();
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export const HeroSection: React.FC = () => {
@@ -197,7 +192,7 @@ export const HeroSection: React.FC = () => {
               )}
               <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-lime" />
             </span>
-            <span className="font-mono text-xs text-foreground">Live civic issue resolution · Navi Mumbai</span>
+            <span className="font-mono text-xs text-foreground">Civic issue reporting · Navi Mumbai</span>
           </motion.div>
 
           {/* Headline — no serif */}
@@ -257,7 +252,7 @@ export const HeroSection: React.FC = () => {
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-5">
                 <div className="flex items-center justify-center sm:justify-start gap-2">
                   <Camera size={13} className="text-text-tertiary" />
-                  <span className="text-xs font-medium text-foreground">Active Complaint · Ward 12, Navi Mumbai</span>
+                  <span className="text-xs font-medium text-foreground">Example complaint (not a real case)</span>
                 </div>
                 <div className="flex items-center justify-center sm:justify-end gap-2">
                   <AnimatePresence>
@@ -273,8 +268,7 @@ export const HeroSection: React.FC = () => {
                       </motion.div>
                     )}
                   </AnimatePresence>
-                  <span className="text-[10px] font-mono text-text-quaternary">{formatDate()}</span>
-                  {isComplete && (
+                                    {isComplete && (
                     <motion.button
                       type="button"
                       initial={{ opacity: 0 }}
@@ -503,7 +497,7 @@ export const HeroSection: React.FC = () => {
                               {pipelineActiveIdx === 2 && 'Officer notified · ETA: 45 min'}
                               {pipelineActiveIdx === 3 && 'Before/after photos uploaded'}
                               {pipelineActiveIdx === 4 && 'Cross-reference: Report photo matches repair photo'}
-                              {pipelineActiveIdx >= 5 && 'SMS sent · Status: Closed'}
+                              {pipelineActiveIdx >= 5 && 'Notification in the app · Status: Verified'}
                             </p>
 
                             {/* Before/After SVGs */}

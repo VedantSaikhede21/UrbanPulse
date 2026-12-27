@@ -39,11 +39,13 @@ URL in the DB it would expire and silently break the frontend.
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import Optional
+from urllib.parse import unquote, urlparse
 
 from app.config import settings
 
@@ -82,6 +84,65 @@ class Storage(ABC):
     def delete(self, key: str) -> None:
         """Best-effort delete. Missing keys are not an error."""
         ...
+
+
+# ── Stored values and client input ─────────────────────────────
+
+# The folders this app writes to.
+_PREFIXES = ("uploads", "closures", "twilio")
+_CLIENT_KEY = re.compile(
+    r"/?(?:uploads|closures|twilio)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+"
+)
+
+
+def stored_key(value: str) -> Optional[str]:
+    """Turn whatever a row holds back into a storage key.
+
+    Old rows hold the URL we handed out instead of the key: a signed URL of our
+    own bucket (expired by now) or a /uploads/... path. Returns None for a link
+    that is not ours.
+    """
+    if "://" in value or value.startswith("//"):
+        parsed = urlparse(value)
+        bucket = (settings.SUPABASE_STORAGE_BUCKET or "").strip()
+        if not bucket or parsed.netloc != urlparse(settings.SUPABASE_URL).netloc:
+            return None
+        for kind in ("sign", "public", "authenticated"):
+            marker = f"/storage/v1/object/{kind}/{bucket}/"
+            if marker in parsed.path:
+                return unquote(parsed.path.split(marker, 1)[1])
+        return None
+    if not value.startswith("/uploads/"):
+        return value
+    # "/uploads/<key>" is a local URL; "/uploads/2026/.." is already a local key.
+    rest = value
+    while rest.startswith(tuple(f"/uploads/{p}/" for p in _PREFIXES)):
+        rest = rest[len("/uploads"):]
+    if rest != value or re.match(r"/uploads/\d{4}/", rest):
+        return rest
+    return rest[len("/uploads"):]  # flat file from before keys existed
+
+
+def normalize_media_key(value: Optional[str], allow_external: bool = False) -> Optional[str]:
+    """Check a media reference sent by a client and return the key to store.
+
+    None or empty returns None. Raises ValueError for anything that is not one of
+    our keys (or URLs). `allow_external` keeps a plain http(s) link unchanged,
+    for places where a person may paste one; never fetch such a link.
+    """
+    value = (value or "").strip()
+    if not value:
+        return None
+    if len(value) > 500:
+        raise ValueError("media reference is too long")
+    key = stored_key(value)
+    if key is None:
+        if allow_external and urlparse(value).scheme in ("http", "https"):
+            return value
+        raise ValueError("media must be a file uploaded to UrbanPulse")
+    if not _CLIENT_KEY.fullmatch(key):
+        raise ValueError("media must be a file uploaded to UrbanPulse")
+    return key
 
 
 # ── Local (dev) backend ─────────────────────────────────────────
@@ -127,6 +188,15 @@ class LocalStorage(Storage):
             os.remove(full_path)
         except FileNotFoundError:
             pass
+
+    def read_bytes(self, key: str) -> bytes:
+        root = os.path.realpath(self.directory)
+        full_path = os.path.realpath(os.path.join(root, (stored_key(key) or key).lstrip("/")))
+        # Keys reach this from request bodies, so never follow one outside.
+        if os.path.commonpath([root, full_path]) != root:
+            raise FileNotFoundError(key)
+        with open(full_path, "rb") as f:
+            return f.read()
 
 
 # ── Supabase (production) backend ───────────────────────────────
@@ -192,6 +262,9 @@ class SupabaseStorage(Storage):
             # Storage delete is best-effort; the upload pipeline
             # must not be blocked by a missing object.
             pass
+
+    def read_bytes(self, key: str) -> bytes:
+        return self._bucket_handle.download(stored_key(key) or key)
 
 
 # ── Singleton + factory ────────────────────────────────────────

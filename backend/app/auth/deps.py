@@ -8,11 +8,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.models import Citizen, Officer, Ticket
+from app.db.models import AuditLog, Citizen, Notification, Officer, Ticket
 from app.db.session import get_db
 from app.services import audit
 
 JWT_SECRET = settings.SUPABASE_JWT_SECRET or "placeholder-secret"
+ANONYMOUS_USER_ID = "00000000-0000-0000-0000-000000000000"
 
 VALID_ROLES = {"citizen", "officer", "dept_head", "admin", "super_admin"}
 
@@ -59,16 +60,12 @@ def _decode_supabase_token(token: str) -> dict:
 
     if algorithm == "HS256":
         if not JWT_SECRET or JWT_SECRET == "placeholder-secret":
-            if settings.ENV != "development":
-                raise HTTPException(
-                    status_code=500,
-                    detail="JWT_SECRET not configured. Set SUPABASE_JWT_SECRET in .env",
-                )
-            key, algorithms = JWT_SECRET, ["HS256"]
-            decode_options = {"verify_signature": False}
-        else:
-            key, algorithms = JWT_SECRET, ["HS256"]
-            decode_options = {}
+            raise HTTPException(
+                status_code=500,
+                detail="JWT_SECRET not configured. Set SUPABASE_JWT_SECRET in .env",
+            )
+        key, algorithms = JWT_SECRET, ["HS256"]
+        decode_options = {}
     elif algorithm in ASYMMETRIC_ALGORITHMS:
         # Resolves the token's `kid` against the JWKS and verifies the
         # signature with the project's public key.
@@ -115,7 +112,7 @@ def _resolve_user(
     if not authorization:
         if settings.ENV == "development" and settings.DEV_ALLOW_ANONYMOUS:
             return AuthUser(
-                id="00000000-0000-0000-0000-000000000000",
+                id=ANONYMOUS_USER_ID,
                 role="super_admin",
                 email="admin@urbanpulse.ai",
                 name="Developer Admin",
@@ -124,51 +121,46 @@ def _resolve_user(
 
     try:
         scheme, token = authorization.split()
-        if scheme.lower() != "bearer":
-            raise HTTPException(status_code=401, detail="Invalid authentication scheme")
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid authentication scheme")
+    if scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Invalid authentication scheme")
+
+    try:
         payload = _decode_supabase_token(token)
-        user_id = payload.get("sub")
-        email = payload.get("email")
-        phone = payload.get("phone")
-        user_metadata = payload.get("user_metadata", {})
-        # Supabase Auth subjects are always UUIDs (auth.users.id). A token
-        # whose sub is missing or not a UUID has an invalid identity claim —
-        # reject it outright instead of degrading to anonymous/unowned
-        # behavior. This is the single gate that keeps malformed JWT
-        # identities from ever reaching ticket creation.
-        try:
-            uuid.UUID(user_id)
-        except (ValueError, TypeError):
-            raise HTTPException(status_code=401, detail="Invalid user identity in token")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Your session has expired. Please sign in again.")
+    except jwt.PyJWKClientConnectionError:
+        raise HTTPException(status_code=503, detail="Sign-in cannot be checked right now. Please try again.")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Could not validate credentials")
 
-        # For staff roles, verify against Officer table (single source of truth)
-        officer = db.query(Officer).filter(Officer.id == user_id).first()
-        if officer and officer.is_active:
-            # Staff user - role comes from Officer table, not JWT metadata
-            role = officer.role
-            name = officer.name
-        else:
-            # Citizen or invalid staff - use JWT metadata with fallback
-            role = user_metadata.get("role")
-            if role not in VALID_ROLES:
-                role = "citizen"
-            name = "Unknown User"
-            if role == "citizen":
-                citizen = _get_or_create_citizen(db, user_id, email, user_metadata)
-                if citizen:
-                    name = citizen.name
-            else:
-                # JWT claims staff role but no active Officer record - deny staff access
-                role = "citizen"
-                citizen = _get_or_create_citizen(db, user_id, email, user_metadata)
-                if citizen:
-                    name = citizen.name
+    user_id = payload.get("sub")
+    email = payload.get("email")
+    phone = payload.get("phone")
+    user_metadata = payload.get("user_metadata") or {}
+    # Supabase Auth subjects are always UUIDs (auth.users.id). A token
+    # whose sub is missing or not a UUID has an invalid identity claim —
+    # reject it outright instead of degrading to anonymous/unowned
+    # behavior. This is the single gate that keeps malformed JWT
+    # identities from ever reaching ticket creation.
+    try:
+        uuid.UUID(user_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=401, detail="Invalid user identity in token")
 
-        return AuthUser(id=user_id, role=role, email=email, phone=phone, name=name)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Could not validate credentials: {str(e)}")
+    # The officers table is the only source of staff roles. user_metadata is
+    # editable by the user, so it never grants anything.
+    officer = db.query(Officer).filter(Officer.id == user_id).first()
+    if officer and officer.is_active:
+        return AuthUser(id=user_id, role=officer.role, email=email, phone=phone, name=officer.name)
+
+    try:
+        citizen = _get_or_create_citizen(db, user_id, email, user_metadata)
+    except IntegrityError:
+        raise HTTPException(status_code=401, detail="This email is already used by another account")
+    name = citizen.name if citizen else "Unknown User"
+    return AuthUser(id=user_id, role="citizen", email=email, phone=phone, name=name)
 
 
 def get_current_user(
@@ -209,10 +201,10 @@ def _get_or_create_citizen(
     per-user filtering keep working without weakening auth: the user still
     needs a valid Supabase JWT, and the row is scoped to their own UUID.
 
-    Also handles account linking: if the user's phone matches an existing
-    WhatsApp-only citizen, merge that citizen into this one.
+    WhatsApp accounts are never merged here: a phone number in the token's
+    metadata is self-declared. Linking needs the code sent by link-phone.
     """
-    if user_id == "00000000-0000-0000-0000-000000000000":
+    if user_id == ANONYMOUS_USER_ID:
         return None
     # get_current_user validates the sub as a UUID before calling this, so a
     # malformed identity raises here rather than silently degrading.
@@ -221,21 +213,13 @@ def _get_or_create_citizen(
     if citizen:
         return citizen
 
-    # Check if user provided a phone number (from token or metadata) that matches
-    # an existing WhatsApp-only citizen. If so, merge them.
-    phone = user_metadata.get("phone") or user_metadata.get("phone_number")
-    if phone:
-        # Normalize phone (remove whatsapp: prefix if present)
-        normalized_phone = phone[9:] if phone.startswith("whatsapp:") else phone
-        # Find WhatsApp citizen with this phone that hasn't been merged yet
-        whatsapp_citizen = db.query(Citizen).filter(
-            Citizen.phone == normalized_phone,
-            Citizen.merged_into_id.is_(None),
-            Citizen.id != citizen_uuid
-        ).first()
-        if whatsapp_citizen:
-            # Merge WhatsApp citizen into this web citizen
-            return _merge_citizens(db, whatsapp_citizen, citizen_uuid, email, user_metadata)
+    # A WhatsApp-only row may carry this address because someone typed it in a
+    # chat. The signed-in account has proven it owns it, so it wins.
+    if email:
+        squatter = db.query(Citizen).filter(Citizen.email == email, Citizen.phone.isnot(None)).first()
+        if squatter:
+            squatter.email = f"{squatter.phone}@whatsapp.urbanpulse"
+            db.commit()
 
     display_name = (
         user_metadata.get("name")
@@ -303,22 +287,25 @@ def _merge_citizens(
     )
 
     # Reassign audit logs
-    from app.db.models import AuditLog
     db.query(AuditLog).filter(AuditLog.user_id == source_citizen.id).update(
         {AuditLog.user_id: target_citizen_id},
         synchronize_session=False
     )
 
-    # Mark source as merged into target
+    db.query(Notification).filter(Notification.citizen_id == source_citizen.id).update(
+        {Notification.citizen_id: target_citizen_id},
+        synchronize_session=False
+    )
+
+    # Mark source as merged into target and move its phone across
+    source_phone = source_citizen.phone
     source_citizen.merged_into_id = target_citizen_id
-    source_citizen.phone = None  # Free up phone for target if needed
-    source_citizen.email = None  # Free up email
+    source_citizen.phone = None
+    source_citizen.email = None
+    db.flush()
+    target_citizen.phone = source_phone
 
-    # If target doesn't have phone, inherit from source
-    if not target_citizen.phone and source_citizen.phone:
-        target_citizen.phone = source_citizen.phone
-
-    # Audit the merge
+    db.commit()
     audit.record_audit(
         db,
         user_id=str(target_citizen_id),
@@ -328,10 +315,9 @@ def _merge_citizens(
         details={
             "merged_from": str(source_citizen.id),
             "tickets_reassigned": tickets_updated,
-            "source_phone": source_citizen.phone,
+            "source_phone": source_phone,
         },
     )
 
-    db.commit()
     db.refresh(target_citizen)
     return target_citizen

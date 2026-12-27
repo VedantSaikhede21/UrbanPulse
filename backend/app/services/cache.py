@@ -57,8 +57,11 @@ def _get_redis() -> Optional[Redis]:
         return _redis
     if not (settings.REDIS_URL or "").strip():
         return None
-    _redis = from_url(settings.REDIS_URL, decode_responses=True)
-    logger.info("cache_redis_connected", redis_url=settings.REDIS_URL)
+    # A short timeout: an unreachable Redis must not stall the page it speeds up.
+    _redis = from_url(
+        settings.REDIS_URL, decode_responses=True, socket_connect_timeout=1, socket_timeout=1
+    )
+    logger.info("cache_redis_connected")
     return _redis
 
 
@@ -71,7 +74,9 @@ def _get_sync_redis() -> Optional[SyncRedis]:
         return _sync_redis
     if not (settings.REDIS_URL or "").strip():
         return None
-    _sync_redis = sync_from_url(settings.REDIS_URL, decode_responses=True)
+    _sync_redis = sync_from_url(
+        settings.REDIS_URL, decode_responses=True, socket_connect_timeout=1, socket_timeout=1
+    )
     return _sync_redis
 
 
@@ -162,6 +167,7 @@ def reset_for_tests() -> None:
 _OWNED_KEYS: tuple[str, ...] = (
     "analytics:wards",
     "analytics:city-pulse",
+    "analytics:summary",
     # agent-metrics is keyed on window_minutes, so drop every
     # variant we know about (1h default + 24h, 7d). A
     # SCAN-and-delete would be more thorough but the surfaces

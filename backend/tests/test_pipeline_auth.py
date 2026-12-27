@@ -1,9 +1,7 @@
 """SSE processing endpoint security tests.
 
-The /process endpoint must keep working from native EventSource clients
-(no Authorization header possible) while enforcing identity ownership when
-a token IS present: owner/staff allowed, other citizens hidden (404),
-invalid tokens rejected (401).
+Only the owning citizen or staff may watch a ticket; anonymous callers and
+invalid tokens get 401, other citizens 404.
 """
 import json
 import os
@@ -101,8 +99,8 @@ def _create_ticket(client, citizen: dict) -> dict:
             "category": "Water Leak",
             "severity": "medium",
             "description": "SSE auth test ticket.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -131,12 +129,16 @@ def _consume_stream(client, url: str, headers: dict | None = None) -> tuple[int,
 
 
 def test_process_invalid_uuid_returns_404(client, citizens):
-    status, _ = _consume_stream(client, "/api/tickets/not-a-uuid/process")
+    owner = citizens["owner"]
+    headers = _auth_headers(_mint_token(owner["id"], owner["email"], "citizen"))
+    status, _ = _consume_stream(client, "/api/tickets/not-a-uuid/process", headers)
     assert status == 404
 
 
 def test_process_missing_ticket_returns_404(client, citizens):
-    status, _ = _consume_stream(client, f"/api/tickets/{uuid.uuid4()}/process")
+    owner = citizens["owner"]
+    headers = _auth_headers(_mint_token(owner["id"], owner["email"], "citizen"))
+    status, _ = _consume_stream(client, f"/api/tickets/{uuid.uuid4()}/process", headers)
     assert status == 404
 
 
@@ -171,15 +173,12 @@ def _mark_completed(db_engine, ticket_id: str) -> None:
         )
 
 
-def test_process_capability_url_works_without_auth(client, db_engine, citizens):
-    """Native EventSource clients send no Authorization header; the capability
-    URL must keep working (ticket UUID is the capability)."""
+def test_process_needs_a_signed_in_user(client, db_engine, citizens):
+    """The browser now streams with its token, so no anonymous path remains."""
     ticket = _create_ticket(client, citizens["owner"])
     _mark_completed(db_engine, ticket["id"])
-    status, events = _consume_stream(client, f"/api/tickets/{ticket['id']}/process")
-    assert status == 200
-    assert any(e.get("action") == "Complete" for e in events), "pipeline did not complete"
-    assert not any(e.get("status") == "error" for e in events)
+    status, _ = _consume_stream(client, f"/api/tickets/{ticket['id']}/process")
+    assert status == 401
 
 
 def test_process_owning_citizen_can_process(client, db_engine, citizens):

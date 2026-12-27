@@ -3,12 +3,12 @@ import {
   AlertTriangle, BarChart2, FileText, MapPin, Layers,
   Loader,
 } from 'lucide-react';
-import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { apiFetch } from '../../lib/api';
+import { WardLeaderboard } from '../../components/map/WardLeaderboard';
 import type { Ticket } from '../../lib/types';
 import type { Ward } from '../../lib/types';
 import { statusLabel } from '../../lib/ticketStatus';
@@ -21,12 +21,6 @@ const SEVERITY_LABELS: Record<string, string> = {
   high: 'High',
   critical: 'Critical',
 };
-
-function uhsColor(score: number): string {
-  if (score >= 80) return 'bg-status-resolved';
-  if (score >= 60) return 'bg-status-progress';
-  return 'bg-status-escalated';
-}
 
 export const DepartmentAnalytics: React.FC = () => {
   useDocumentTitle('Department Analytics');
@@ -76,8 +70,6 @@ export const DepartmentAnalytics: React.FC = () => {
   const statusCounts: Record<string, number> = {};
   tickets.forEach(t => { statusCounts[t.status] = (statusCounts[t.status] || 0) + 1; });
 
-  const sortedWards = [...wards].sort((a, b) => b.uhs_score - a.uhs_score);
-
   if (error) {
     return (
       <div className="p-6 max-w-6xl mx-auto min-h-screen">
@@ -101,7 +93,7 @@ export const DepartmentAnalytics: React.FC = () => {
       <div className="border-b border-border-default pb-6">
         <h1 className="text-2xl font-serif italic font-bold">Department Analytics</h1>
         <p className="text-text-tertiary text-xs mt-1">
-          Category breakdown, severity distribution, status overview, and ward UHS scores.
+          All tickets you can see, over all time, by category, severity and status. Ward scores are city-wide.
         </p>
       </div>
 
@@ -234,33 +226,8 @@ export const DepartmentAnalytics: React.FC = () => {
             </div>
           </div>
 
-          {sortedWards.length > 0 && (
-            <div className="bg-surface-card border border-border-default rounded-lg p-5 space-y-4">
-              <h2 className="text-sm font-semibold flex items-center gap-2">
-                <MapPin size={16} className="text-brand-lime" />
-                Ward UHS Leaderboard
-              </h2>
-              <div className="space-y-3">
-                {sortedWards.map((ward, i) => (
-                  <div key={ward.name} className="flex items-center gap-4">
-                    <span className="text-xs font-mono text-text-tertiary w-6 shrink-0">#{i + 1}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="text-foreground truncate">{ward.name}</span>
-                        <span className="font-mono font-bold ml-2">{ward.uhs_score.toFixed(1)}</span>
-                      </div>
-                      <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-700 ${uhsColor(ward.uhs_score)}`}
-                          style={{ width: `${ward.uhs_score}%` }}
-                        />
-                      </div>
-                    </div>
-                    <Badge type="priority" value={ward.uhs_score >= 80 ? 'low' : ward.uhs_score >= 60 ? 'medium' : 'high'} />
-                  </div>
-                ))}
-              </div>
-            </div>
+          {wards.length > 0 && (
+            <WardLeaderboard wards={wards} />
           )}
         </>
       )}

@@ -5,6 +5,11 @@
  */
 import fs from 'node:fs';
 
+const PASSWORD = process.env.QA_DEMO_PASSWORD;
+if (!PASSWORD) {
+  console.error('Set QA_DEMO_PASSWORD before running this script.');
+  process.exit(2);
+}
 const BACKEND = process.env.BACKEND_URL || 'http://localhost:8000';
 const SUPA = fs.readFileSync('.env', 'utf8');
 const env = Object.fromEntries(
@@ -28,7 +33,7 @@ const check = (name, ok, detail = '') => {
 const login = await fetch(`${SUPA_URL}/auth/v1/token?grant_type=password`, {
   method: 'POST',
   headers: { apikey: ANON, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: 'officer@urbanpulse.demo', password: 'UrbanPulse@2026' }),
+  body: JSON.stringify({ email: 'officer@urbanpulse.demo', password: PASSWORD }),
 });
 const sess = await login.json();
 if (!sess.access_token) {

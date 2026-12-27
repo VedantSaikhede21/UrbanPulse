@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useInView, useMotionValue, useReducedMotion, animate } from 'framer-motion';
+import { motion, useInView, useMotionValue, animate } from 'framer-motion';
 import { MapContainer, TileLayer, CircleMarker } from 'react-leaflet';
 import {
   ArrowRight, CheckCircle2, Camera, TrendingUp, GitBranch, Eye, Clock, Shield, FileText, ArrowDown, AlertCircle,
@@ -14,85 +14,34 @@ import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapT
 import { CITY_TICKETS_NEAR_URL, CITY_NAME } from '../../lib/city';
 import { mapStatusLabel } from '../../lib/ticketStatus';
 
-/**
- * Every field here is computed from the live `/api/tickets/near` response.
- * Nothing is a hardcoded stand-in: an earlier version of this card shipped
- * placeholder strings ("AI-powered triage", "Varies by dept", "Ward 12")
- * under a "Live data" badge, which is exactly the kind of claim a judge can
- * disprove in one curl.
- */
+/** Counts from `/api/analytics/summary`, computed over all city reports. */
 interface CityStats {
   total: number;
   open: number;
-  resolved: number;
-  critical: number;
-  medianDispatch: string;
-  busiestCategory: string;
+  fixed: number;
+  high_priority_open: number;
+  busiest_category: string | null;
+  median_dispatch_minutes: number | null;
 }
-
-const OPEN_STATUSES = ['reported', 'assigned', 'in_progress'];
-const RESOLVED_STATUSES = ['resolved', 'verified'];
 
 /** Leaflet draws in raw SVG, so these mirror the DESIGN semantic palette. */
 const MAP_STATUS_COLOR: Record<string, string> = {
   resolved: '#10b981',
   verified: '#8b5cf6',
   in_progress: '#f59e0b',
+  needs_review: '#f59e0b',
   assigned: '#3b82f6',
   reported: '#C6F135',
   default: '#a0a0a0',
 };
 
-/** Same colours as a text legend, so status is never colour-only. */
-/** "2h 14m" / "45m" / "—" — median hours, or an em dash when unknown. */
-function formatDuration(hours: number | null): string {
-  if (hours === null || !Number.isFinite(hours) || hours <= 0) return '—';
-  if (hours < 1) return `${Math.round(hours * 60)}m`;
-  const h = Math.floor(hours);
-  const m = Math.round((hours - h) * 60);
+/** "2h 14m" / "45m" / "—" when unknown. */
+function formatDuration(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined) return '—';
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes - h * 60);
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
-function median(values: number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? (sorted[mid - 1] + sorted[mid]) / 2
-    : sorted[mid];
-}
-
-function summarise(tickets: any[]): CityStats {
-  const open = tickets.filter(t => OPEN_STATUSES.includes(t.status));
-  const resolved = tickets.filter(t => RESOLVED_STATUSES.includes(t.status));
-
-  // Hours from filing to the first dispatch/assignment. `updated_at` is the
-  // only post-dispatch timestamp the public ticket payload exposes.
-  const dispatchHours = tickets
-    .filter(t => ['assigned', 'in_progress', 'resolved', 'verified'].includes(t.status))
-    .map(t => {
-      const created = Date.parse(t.created_at ?? '');
-      const updated = Date.parse(t.updated_at ?? t.created_at ?? '');
-      if (!Number.isFinite(created) || !Number.isFinite(updated)) return NaN;
-      return (updated - created) / 3_600_000;
-    })
-    .filter(h => Number.isFinite(h) && h > 0);
-
-  const categoryCounts = new Map<string, number>();
-  for (const t of tickets) {
-    if (!t.category) continue;
-    categoryCounts.set(t.category, (categoryCounts.get(t.category) ?? 0) + 1);
-  }
-  const busiest = [...categoryCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-
-  return {
-    total: tickets.length,
-    open: open.length,
-    resolved: resolved.length,
-    critical: open.filter(t => Number(t.priority_score) >= 3).length,
-    medianDispatch: formatDuration(median(dispatchHours)),
-    busiestCategory: busiest ? busiest[0] : '—',
-  };
 }
 
 /**
@@ -135,70 +84,41 @@ const CountUp: React.FC<{
 
 export const Landing: React.FC = () => {
   useDocumentTitle('AI-Powered Civic Triage');
-  const reduceMotion = useReducedMotion();
   const [stats, setStats] = useState<CityStats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
   const [mapTickets, setMapTickets] = useState<{ lat: number; lng: number; status: string }[]>([]);
 
-  // One loader for mount + retry, so the two paths can never disagree.
-  useEffect(() => {
-    let cancelled = false;
+  // One loader for mount and retry, so the two can never disagree.
+  const loadStats = useCallback(() => {
     setStatsLoading(true);
     setStatsError(null);
-
-    apiFetch(CITY_TICKETS_NEAR_URL)
-      .then(res => {
-        if (!res.ok) throw new Error(`Failed to load stats (${res.status})`);
-        return res.json();
+    Promise.all([apiFetch('/api/analytics/summary'), apiFetch(CITY_TICKETS_NEAR_URL)])
+      .then(([summaryRes, ticketsRes]) => {
+        if (!summaryRes.ok || !ticketsRes.ok) throw new Error('stats');
+        return Promise.all([summaryRes.json(), ticketsRes.json()]);
       })
-      .then(data => {
-        if (cancelled) return;
-        const tickets = data as any[];
-        setStats(summarise(tickets));
-        // Cap to the 60 most recent so the canvas doesn't churn on huge backlogs.
-        const recent = tickets
-          .filter((t: any) => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
-          .slice(-60);
-        setMapTickets(recent.map((t: any) => ({ lat: t.latitude, lng: t.longitude, status: t.status })));
-        setStatsLoading(false);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        // No invented numbers: show an honest zeroed snapshot plus the error.
-        setStatsError(err?.message || 'Could not load live stats');
-        setStats(summarise([]));
-        setMapTickets([]);
-        setStatsLoading(false);
-      });
-
-    return () => { cancelled = true; };
-  }, []);
-
-  const retryStats = () => {
-    setStatsLoading(true);
-    setStatsError(null);
-    apiFetch(CITY_TICKETS_NEAR_URL)
-      .then(res => {
-        if (!res.ok) throw new Error(`Failed to load stats (${res.status})`);
-        return res.json();
-      })
-      .then(data => {
-        const tickets = data as any[];
-        setStats(summarise(tickets));
+      .then(([summary, tickets]) => {
+        setStats(summary);
         setMapTickets(
-          tickets
-            .filter((t: any) => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
-            .slice(-60)
-            .map((t: any) => ({ lat: t.latitude, lng: t.longitude, status: t.status }))
+          (tickets as any[])
+            .filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
+            .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
+            .slice(0, 60)
+            .map(t => ({ lat: t.latitude, lng: t.longitude, status: t.status }))
         );
         setStatsLoading(false);
       })
-      .catch(err => {
-        setStatsError(err?.message || 'Could not load live stats');
+      .catch(() => {
+        // No numbers at all is better than zeros that look like a measurement.
+        setStats(null);
+        setMapTickets([]);
+        setStatsError('Could not load live figures.');
         setStatsLoading(false);
       });
-  };
+  }, []);
+
+  useEffect(() => { loadStats(); }, [loadStats]);
 
   return (
     <div className="min-h-screen bg-background text-foreground font-sans overflow-x-hidden">
@@ -224,7 +144,7 @@ export const Landing: React.FC = () => {
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               {/* Left — Without visibility */}
-              <div className="bg-surface-card border border-border-default rounded-xl p-6 opacity-60">
+              <div className="bg-surface-card border border-border-default rounded-xl p-6 opacity-80">
                 <span className="text-[10px] font-mono uppercase tracking-[0.15em] text-text-quaternary block mb-6">Without visibility</span>
                 <div className="space-y-5">
                   {[
@@ -261,13 +181,7 @@ export const Landing: React.FC = () => {
               <div className="bg-surface-card border border-brand-lime/30 rounded-xl p-6 shadow-lg shadow-brand-lime/5">
                 <span className="text-[10px] font-mono uppercase tracking-[0.15em] text-brand-lime mb-6 flex items-center gap-2">
                   <span>With UrbanPulse</span>
-                  <motion.span
-                    aria-hidden="true"
-                    animate={reduceMotion ? undefined : { opacity: [0.4, 1, 0.4] }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-                    className="inline-block w-1.5 h-1.5 rounded-full bg-brand-lime"
-                  />
-                  <span className="text-text-quaternary normal-case tracking-normal">live</span>
+                  <span className="text-text-quaternary normal-case tracking-normal">example, not a real case</span>
                 </span>
                 <div className="space-y-5">
                   {[
@@ -300,15 +214,11 @@ export const Landing: React.FC = () => {
                 </div>
                 <div className="mt-5 pt-4 border-t border-border-default flex items-center gap-2">
                   <CheckCircle2 size={12} className="text-brand-lime" />
-                  {statsLoading ? (
-                    <Skeleton className="w-32 h-4" />
-                  ) : (
-                    <span className="text-xs font-mono text-text-secondary">
-                      {stats && stats.medianDispatch !== '—'
-                        ? `Typical dispatch in ${stats.medianDispatch}`
-                        : 'Every report triaged the moment it lands'}
-                    </span>
-                  )}
+                  <span className="text-xs font-mono text-text-secondary">
+                    {stats && stats.median_dispatch_minutes !== null
+                      ? `On this site, an officer is typically assigned in ${formatDuration(stats.median_dispatch_minutes)}`
+                      : 'Each report is sorted as soon as it arrives'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -413,9 +323,8 @@ export const Landing: React.FC = () => {
                 <span className="text-brand-lime">your city today?</span>
               </h2>
               <p className="text-text-secondary text-sm leading-relaxed mb-8">
-                Municipal workers fix potholes, broken streetlights, illegal dumping and water
-                leaks every single day. UrbanPulse captures every one of them — and routes each
-                to the department that can actually close it.
+                Potholes, broken streetlights, illegal dumping and water leaks: each report made
+                here is sent to a department and stays visible until it is fixed.
               </p>
               <Link
                 to="/public-map"
@@ -437,7 +346,7 @@ export const Landing: React.FC = () => {
                       <Skeleton className="w-24 h-4" />
                     ) : statsError ? (
                       <button
-                        onClick={retryStats}
+                        onClick={loadStats}
                         className="text-[11px] font-mono text-text-quaternary hover:text-brand-lime transition-colors flex items-center gap-1"
                         aria-label="Retry loading live stats"
                       >
@@ -452,57 +361,45 @@ export const Landing: React.FC = () => {
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  {(stats
-                    ? ([
-                        { value: stats.open, label: 'Open right now', sub: 'Awaiting a fix', numeric: true },
-                        {
-                          value: stats.resolved,
-                          label: 'Resolved',
-                          sub: stats.total > 0
-                            ? `${Math.round((stats.resolved / stats.total) * 100)}% of tracked issues`
-                            : 'No reports tracked yet',
-                          numeric: true,
-                        },
-                        { value: stats.medianDispatch, label: 'Median dispatch', sub: 'Report to officer', numeric: false },
-                        { value: stats.busiestCategory, label: 'Busiest category', sub: 'Most reported', numeric: false },
-                      ] as const)
-                    : []
-                  ).map((stat, i) => (
-                    <motion.div
-                      key={stat.label}
-                      initial={{ opacity: 0, y: 10 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ amount: 0, once: true }}
-                      transition={{ duration: 0.4, delay: i * 0.1 }}
-                      className="bg-surface-muted border border-border-default rounded-lg p-3.5"
-                    >
-                      {statsLoading ? (
-                        <Skeleton className="h-8 w-full" />
-                      ) : (
-                        <>
-                          <div className="text-lg sm:text-xl font-semibold font-mono text-foreground leading-tight break-words">
-                            {stat.numeric ? <CountUp target={stat.value as number} /> : (stat.value as string)}
-                          </div>
-                          <div className="text-[11px] font-medium text-text-tertiary mt-0.5">{stat.label}</div>
-                          <div className="text-[11px] text-text-quaternary mt-0.5">{stat.sub}</div>
-                        </>
-                      )}
-                    </motion.div>
-                  ))}
-                </div>
+                {statsError ? (
+                  <p role="alert" className="text-sm text-text-secondary">{statsError}</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4">
+                    {[
+                      { value: stats?.open, label: 'Open right now', sub: 'Awaiting a fix', numeric: true },
+                      {
+                        value: stats?.fixed,
+                        label: 'Fixed',
+                        sub: stats && stats.total > 0 ? `${Math.round((stats.fixed / stats.total) * 100)}% of all reports` : 'No reports yet',
+                        numeric: true,
+                      },
+                      { value: formatDuration(stats?.median_dispatch_minutes), label: 'Median dispatch', sub: 'Report to officer', numeric: false },
+                      { value: stats?.busiest_category ?? '—', label: 'Busiest category', sub: 'Most reported', numeric: false },
+                    ].map(stat => (
+                      <div key={stat.label} className="bg-surface-muted border border-border-default rounded-lg p-3.5">
+                        {statsLoading || !stats ? (
+                          <Skeleton className="h-8 w-full" />
+                        ) : (
+                          <>
+                            <div className="text-lg sm:text-xl font-semibold font-mono text-foreground leading-tight break-words">
+                              {stat.numeric ? <CountUp target={stat.value as number} /> : stat.value}
+                            </div>
+                            <div className="text-[11px] font-medium text-text-tertiary mt-0.5">{stat.label}</div>
+                            <div className="text-[11px] text-text-quaternary mt-0.5">{stat.sub}</div>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-4 pt-4 border-t border-border-default space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-text-tertiary">High priority in queue</span>
-                    <span className="text-foreground font-medium font-mono">
-                      {statsLoading ? '—' : (stats?.critical ?? 0)}
-                    </span>
+                    <span className="text-text-tertiary">Open and high priority</span>
+                    <span className="text-foreground font-medium font-mono">{stats?.high_priority_open ?? '—'}</span>
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-text-tertiary">Total tracked</span>
-                    <span className="text-foreground font-medium font-mono">
-                      {statsLoading ? '—' : (stats?.total ?? 0)}
-                    </span>
+                    <span className="text-foreground font-medium font-mono">{stats?.total ?? '—'}</span>
                   </div>
                 </div>
 
@@ -547,7 +444,7 @@ export const Landing: React.FC = () => {
                       </MapContainer>
                     </div>
                     <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                      {['reported', 'assigned', 'in_progress', 'resolved'].map(s => (
+                      {['reported', 'assigned', 'in_progress', 'resolved', 'verified'].map(s => (
                         <li key={s} className="flex items-center gap-1.5 text-[11px] text-text-tertiary">
                           <span
                             className="h-2 w-2 shrink-0 rounded-full"
@@ -566,7 +463,7 @@ export const Landing: React.FC = () => {
                     ) : (
                       <p className="text-caption font-mono text-text-quaternary">
                         {statsError
-                          ? `Map data unavailable — ${statsError}`
+                          ? 'Map data unavailable'
                           : 'No geolocated issues tracked in this area yet'}
                       </p>
                     )}
@@ -602,10 +499,10 @@ export const Landing: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 max-w-4xl mx-auto">
               {[
-                { icon: Eye, title: 'Explainable', desc: 'Every AI decision shows its reasoning and confidence. No black boxes.' },
-                { icon: FileText, title: 'Transparent', desc: 'Every ticket logs who decided what, when, and why — including overrides.' },
-                { icon: Clock, title: 'Auditable', desc: 'Every action has a timestamp. Every change has an owner.' },
-                { icon: Shield, title: 'Accountable', desc: 'If an officer overrides a recommendation, that decision is preserved.' },
+                { icon: Eye, title: 'Explainable', desc: 'Each automated step records what it decided and why.' },
+                { icon: FileText, title: 'Transparent', desc: 'Each report keeps a history of its status changes.' },
+                { icon: Clock, title: 'Auditable', desc: 'Staff actions are written to an audit log with a time and an account.' },
+                { icon: Shield, title: 'Accountable', desc: 'Deadlines are public on the map and reports past them are escalated.' },
               ].map((s, i) => {
                 const Icon = s.icon;
                 return (
@@ -634,9 +531,8 @@ export const Landing: React.FC = () => {
               transition={{ duration: 0.5, delay: 0.4 }}
               className="text-sm text-text-secondary leading-relaxed max-w-2xl mx-auto text-center mt-12 border-t border-border-default pt-8"
             >
-              Every recommendation can be challenged.{' '}
-              <span className="text-foreground font-medium">Every override is recorded.</span>{' '}
-              Every decision can be audited.
+              Automated choices can be corrected by staff.{' '}
+              <span className="text-foreground font-medium">Status changes are recorded.</span>
             </motion.p>
           </motion.div>
         </div>
@@ -658,7 +554,7 @@ export const Landing: React.FC = () => {
               <span className="text-brand-lime">would respond</span>
             </h2>
             <p className="text-text-secondary text-sm max-w-lg mx-auto mb-10 leading-relaxed">
-              Watch one complaint travel from a citizen&apos;s phone to a repair crew — verified, routed, and resolved in under three hours.
+              Open the map to see what has been reported, or sign in and follow your own report from filing to the repair check.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link

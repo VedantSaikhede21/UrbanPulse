@@ -30,6 +30,8 @@ export interface DropdownProps {
   align?: DropdownAlign;
   onChange?: (value: string) => void;
   defaultOpen?: boolean;
+  /** Pass to control the selected item from outside, e.g. to reset a filter. */
+  value?: string;
 }
 
 export function Dropdown({
@@ -38,15 +40,18 @@ export function Dropdown({
   align = 'start',
   onChange,
   defaultOpen = false,
+  value,
 }: DropdownProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [selectedValue, setSelectedValue] = useState<string | undefined>();
+  const [ownValue, setSelectedValue] = useState<string | undefined>();
+  const selectedValue = value ?? ownValue;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const handleItemSelect = (value: string) => {
     setSelectedValue(value);
     setIsOpen(false);
+    triggerRef.current?.focus();
     onChange?.(value);
   };
 
@@ -55,7 +60,7 @@ export function Dropdown({
     const menu = menuRef.current;
     if (!menu) return;
 
-    const items = menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])');
+    const items = menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not([disabled])');
     if (items.length === 0) return;
 
     const currentIndex = Array.from(items).findIndex(el => el === document.activeElement);
@@ -88,13 +93,25 @@ export function Dropdown({
           items[currentIndex].click();
         }
         break;
+      case 'Tab':
+        setIsOpen(false);
+        break;
       case 'Escape':
         e.preventDefault();
+        e.stopPropagation();
         setIsOpen(false);
         triggerRef.current?.focus();
         break;
     }
   };
+
+  // Start keyboard users on the current choice.
+  useEffect(() => {
+    if (!isOpen) return;
+    const menu = menuRef.current;
+    (menu?.querySelector<HTMLElement>('[aria-checked="true"]')
+      ?? menu?.querySelector<HTMLElement>('[role="menuitemradio"]:not([disabled])'))?.focus();
+  }, [isOpen]);
 
   // Close on outside click
   useEffect(() => {
@@ -236,7 +253,7 @@ export interface DropdownMenuProps {
 }
 
 function DropdownMenuComponent({ children, className = '', minWidth = '160px', maxHeight = '320px' }: DropdownMenuProps) {
-  const { isOpen, menuRef, selectedValue } = useDropdownContext();
+  const { isOpen, menuRef } = useDropdownContext();
 
   if (!isOpen) return null;
 
@@ -245,19 +262,15 @@ function DropdownMenuComponent({ children, className = '', minWidth = '160px', m
       ref={menuRef}
       role="menu"
       className={`
-        fixed z-[100] min-w-[${minWidth}] max-h-[${maxHeight}] overflow-y-auto
+        fixed z-[100] overflow-y-auto
         bg-surface-elevated border border-border-default rounded-lg shadow-md p-1
         animate-fade-in scrollbar-thin
         ${className}
       `}
+      style={{ minWidth, maxHeight }}
       tabIndex={-1}
     >
-      {React.Children.map(children, (child) => {
-        if (React.isValidElement(child)) {
-          return React.cloneElement(child as React.ReactElement<any>, { selectedValue });
-        }
-        return child;
-      })}
+      {children}
     </div>
   );
 
@@ -272,11 +285,10 @@ export interface DropdownItemProps {
   disabled?: boolean;
   className?: string;
   icon?: React.ReactNode;
-  selectedValue?: string;
 }
 
-function DropdownItemComponent({ value, children, disabled, className = '', icon, selectedValue }: DropdownItemProps) {
-  const { onItemSelect, isOpen } = useDropdownContext();
+function DropdownItemComponent({ value, children, disabled, className = '', icon }: DropdownItemProps) {
+  const { onItemSelect, isOpen, selectedValue } = useDropdownContext();
   const isSelected = value === selectedValue;
 
   const handleClick = () => {
@@ -285,23 +297,16 @@ function DropdownItemComponent({ value, children, disabled, className = '', icon
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
-      e.preventDefault();
-      onItemSelect(value);
-    }
-  };
-
+  // Enter and Space are handled once, by the menu's key handler.
   return (
     <button
       type="button"
-      role="menuitem"
+      role="menuitemradio"
       tabIndex={isOpen ? 0 : -1}
       onClick={handleClick}
-      onKeyDown={handleKeyDown}
       disabled={disabled}
       aria-disabled={disabled}
-      aria-selected={isSelected}
+      aria-checked={isSelected}
       className={`
         w-full flex items-center gap-2 px-3 py-2 text-body-sm text-text-primary
         rounded-md transition-colors duration-100

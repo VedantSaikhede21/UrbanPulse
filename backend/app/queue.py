@@ -1,44 +1,48 @@
-"""ARQ worker + enqueue helpers (Phase 2.1 of the Production
-Readiness Roadmap).
+"""Triage jobs: the ARQ worker, and the API process when there is none.
 
-The AI triage graph is no longer run on the request thread. Instead:
+create_ticket and the WhatsApp webhook commit a ticket with
+processing_state='pending' and call enqueue_triage(ticket_id):
 
-  - create_ticket / the WhatsApp webhook commit a Ticket with
-    processing_state='pending' and call enqueue_triage(ticket_id).
-  - enqueue_triage pushes a 'triage_ticket' job onto an ARQ Redis
-    queue. If Redis is down, it logs and returns — the request
-    still succeeds; the ticket can be re-enqueued by the operator
-    (or retried by a small `requeue_stale` job added in Phase 5).
-  - The ARQ worker process (separate container, same image) picks
-    up the job, opens its own DB session, runs pipeline.run_triage_sync,
-    and updates processing_state to 'completed' / 'failed'.
+  - With Redis reachable the job goes to the ARQ worker (`arq
+    app.queue.WorkerSettings`).
+  - Without REDIS_URL, with Redis down, or with no worker running, the API
+    process runs the same job on a background thread.
 
-Why ARQ: it is a single-package Redis-backed async job queue with
-no broker, no beat, no ORM coupling. It uses the same Redis that
-the rate-limiter already keys off REDIS_URL, so the dev/prod
-runtime story stays in one place. We considered FastAPI
-BackgroundTasks; it would lose work on restart, which violates
-the "Done when" line of Phase 2 (in-flight work must survive
-restart).
-
-The job function is a sync function (arq's standard model). It
-opens its own SessionLocal — the request-thread session is closed
-by the time the worker runs. The function must be idempotent
-(arq can re-deliver a job on Redis hiccup).
+Both routes may see the same ticket, so a run first claims it with a
+conditional UPDATE of processing_state; only one caller can win. Work lost in
+a restart is found again from that column (recover_triage).
 """
 from __future__ import annotations
 
 import asyncio
-import os
+import dataclasses
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from functools import wraps
 from typing import Optional
 
 import structlog
-from arq import create_pool
+from arq import create_pool, cron
 from arq.connections import ArqRedis, RedisSettings
+from arq.constants import default_queue_name, health_check_key_suffix
 from arq.worker import Retry
+from sqlalchemy import text
+
+from app.config import settings as app_settings
 
 logger = structlog.get_logger(__name__)
+
+MAX_TRIES = 3
+# Far longer than a run takes with every model call timing out.
+STALE_AFTER = timedelta(minutes=10)
+# How long a pending ticket may wait before the sweep hands it out again.
+PENDING_GRACE = timedelta(minutes=2)
+TRIAGE_NODES = (
+    "cx_agent", "vision_agent", "trust_fraud_agent", "deduplication_agent",
+    "priority_agent", "routing_agent", "escalation_agent", "analytics_agent",
+)
 
 
 # ── Redis connection settings (derived from app.config) ────────
@@ -84,64 +88,170 @@ _arq_pool: Optional[ArqRedis] = None
 
 
 async def _get_pool() -> Optional[ArqRedis]:
-    """Lazily create the ARQ Redis pool. Returns None if no
-    REDIS_URL is configured (dev fallback — the request will
-    still commit the ticket, but no background work runs).
-
-    The pool is module-global. arq's create_pool is async; we
-    cache the result so the request path is one await on the
-    pool's enqueue method after the first call.
-    """
+    """The shared ARQ pool, or None when REDIS_URL is not set."""
     global _arq_pool
     if _arq_pool is not None:
         return _arq_pool
     settings = _redis_settings()
     if settings is None:
         return None
-    _arq_pool = await create_pool(settings)
+    # Fail fast: there is an in-process fallback, so there is nothing to wait for.
+    _arq_pool = await create_pool(dataclasses.replace(settings, conn_retries=0, conn_timeout=1))
     return _arq_pool
 
 
-async def enqueue_triage(ticket_id: str) -> bool:
-    """Enqueue a triage job for a freshly committed ticket.
-
-    Returns True on enqueue, False if the enqueue was skipped
-    (no REDIS_URL or transient Redis error). The caller MUST
-    NOT treat False as an error: the request has already
-    committed the ticket, and the operator can re-enqueue via
-    the SSE endpoint or a future maintenance job.
-    """
-    pool = await _get_pool()
-    if pool is None:
-        logger.info("arq_disabled_no_redis_url", ticket_id=ticket_id)
-        return False
+async def _worker_alive(pool) -> bool:
+    """A running worker refreshes its health key about every 30 seconds."""
     try:
-        await pool.enqueue_job("triage_ticket", ticket_id, _job_id=f"triage:{ticket_id}")
-        logger.info("arq_enqueued", ticket_id=ticket_id)
-        return True
-    except Exception as e:
-        # The job will not run for this ticket. Log loudly so an
-        # operator sees the gap; the request still returns 201.
-        logger.error("arq_enqueue_failed", ticket_id=ticket_id, error=str(e))
+        return bool(await pool.exists(default_queue_name + health_check_key_suffix))
+    except Exception:
+        return True  # cannot tell; the periodic recovery covers a missing worker
+
+
+async def worker_is_running() -> bool:
+    try:
+        pool = await _get_pool()
+        return pool is not None and bool(
+            await pool.exists(default_queue_name + health_check_key_suffix)
+        )
+    except Exception:
         return False
+
+
+async def enqueue_triage(ticket_id: str) -> bool:
+    """Get a committed ticket triaged, by the worker or by this process.
+
+    Returns False only if neither could be arranged. Never raises.
+    """
+    try:
+        pool = await _get_pool()
+        if pool is not None:
+            await pool.enqueue_job("triage_ticket", ticket_id, _job_id=f"triage:{ticket_id}")
+            logger.info("arq_enqueued", ticket_id=ticket_id)
+            if not await _worker_alive(pool):
+                logger.warning("arq_no_worker", ticket_id=ticket_id)
+                run_in_process(ticket_id)
+            return True
+    except Exception as e:
+        logger.error("arq_enqueue_failed", ticket_id=ticket_id, error=str(e))
+    return run_in_process(ticket_id)
+
+
+# ── In-process fallback ────────────────────────────────────────
+
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="triage")
+_scheduled: set[str] = set()
+_scheduled_lock = threading.Lock()
+
+
+def run_in_process(ticket_id: str) -> bool:
+    if not app_settings.TRIAGE_IN_PROCESS:
+        return False
+    with _scheduled_lock:
+        if ticket_id in _scheduled:
+            return True
+        _scheduled.add(ticket_id)
+    _executor.submit(_run_with_retries, ticket_id)
+    return True
+
+
+def _run_with_retries(ticket_id: str) -> None:
+    from app.agents import runtime
+    try:
+        if runtime.triage_graph is None:
+            runtime.load_graphs()
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                triage_ticket({"job_try": attempt}, ticket_id)
+                return
+            except Retry:
+                time.sleep(attempt)
+    except Exception as e:
+        logger.error("triage_in_process_failed", ticket_id=ticket_id, error=str(e))
+    finally:
+        with _scheduled_lock:
+            _scheduled.discard(ticket_id)
+
+
+# ── Claiming and recovery ──────────────────────────────────────
+
+def claim(db, ticket_id: str) -> bool:
+    """Take the ticket for one run. False if another run has it or it is done."""
+    won = db.execute(
+        text("""
+            UPDATE tickets SET processing_state = 'processing', updated_at = now()
+            WHERE id = :id AND (
+                processing_state = 'pending'
+                OR (processing_state = 'processing' AND updated_at < now() - :stale)
+            )
+        """),
+        {"id": ticket_id, "stale": STALE_AFTER},
+    ).rowcount != 0
+    db.commit()
+    return won
+
+
+def _waiting_tickets(pending_age: timedelta) -> list[str]:
+    from app.db.session import SessionLocal
+    with SessionLocal() as db:
+        db.execute(
+            text("""
+                UPDATE tickets SET processing_state = 'pending'
+                WHERE processing_state = 'processing' AND updated_at < now() - :stale
+            """),
+            {"stale": STALE_AFTER},
+        )
+        db.commit()
+        rows = db.execute(
+            text("""
+                SELECT id FROM tickets
+                WHERE processing_state = 'pending' AND updated_at <= now() - :age
+                ORDER BY created_at
+            """),
+            {"age": pending_age},
+        ).fetchall()
+        return [str(r[0]) for r in rows]
+
+
+async def recover_triage(pending_age: timedelta = PENDING_GRACE) -> None:
+    """Hand out tickets whose triage was never run or was cut off."""
+    for ticket_id in await asyncio.to_thread(_waiting_tickets, pending_age):
+        await enqueue_triage(ticket_id)
+
+
+def _sweep() -> None:
+    from app.db.session import SessionLocal
+    from app.services import escalation
+    with SessionLocal() as db:
+        escalation.sweep(db)
+
+
+async def maintenance_loop() -> None:
+    """The API process's timer. A live worker does the same from cron."""
+    try:
+        if app_settings.TRIAGE_IN_PROCESS:
+            await recover_triage(timedelta(0))
+    except Exception as e:
+        logger.error("triage_recovery_failed", error=str(e))
+    interval = app_settings.SWEEP_INTERVAL_SECONDS
+    while interval > 0:
+        try:
+            if not await worker_is_running():
+                await asyncio.to_thread(_sweep)
+                if app_settings.TRIAGE_IN_PROCESS:
+                    await recover_triage()
+        except Exception as e:
+            logger.error("maintenance_failed", error=str(e))
+        await asyncio.sleep(interval)
 
 
 # ── Job (runs in the worker process) ───────────────────────────
 
 def triage_ticket(ctx: dict, ticket_id: str) -> dict:
-    """ARQ job function. Sync by design (arq's standard model).
+    """ARQ job function, also called directly by the in-process runner.
 
-    Opens its own DB session (the request-thread session is gone
-    by the time we get here). Marks the ticket as 'processing'
-    on entry, runs pipeline.run_triage_sync (unchanged — it
-    already does the right thing), and stamps 'completed' or
-    'failed' on exit. All agent_logs are written by the pipeline
-    itself; this function does not duplicate that logic.
-
-    Returns a small dict so arq's job-result inspection sees
-    something useful. Failures are reported via arq's built-in
-    retry; the ticket's processing_state='failed' is set on the
-    final attempt only.
+    Opens its own DB session. A failed attempt leaves the ticket 'pending'
+    and raises Retry; only the last attempt marks it 'failed'.
     """
     from app.db.session import SessionLocal
     from app.db.models import Ticket
@@ -161,26 +271,33 @@ def triage_ticket(ctx: dict, ticket_id: str) -> dict:
             # and pickup (admin cleanup, for example). No-op.
             logger.info("arq_ticket_missing", ticket_id=ticket_id)
             return {"ok": True, "skipped": "missing"}
-        ticket.processing_state = "processing"
+        if not claim(db, ticket_id):
+            return {"ok": True, "skipped": "claimed"}
+        db.refresh(ticket)
+
+        # Staff already have it (or it predates processing_state): running
+        # the agents now would only reassign it.
+        if (getattr(ticket, "status", None) in ("in_progress", "resolved", "verified", "needs_review")
+                or getattr(ticket, "assigned_officer_id", None)):
+            ticket.processing_state = "completed"
+            db.commit()
+            return {"ok": True, "skipped": "handled"}
+
+        # An attempt that was cut off leaves half a trace behind.
+        db.execute(
+            text("DELETE FROM agent_logs WHERE ticket_id = :id AND node_name = ANY(:nodes)"),
+            {"id": ticket_id, "nodes": list(TRIAGE_NODES)},
+        )
         db.commit()
 
         result = pipeline.run_triage_sync(
             ticket, runtime.triage_graph, runtime.TicketState, db
         )
-        if result.get("success"):
-            ticket.processing_state = "completed"
-        else:
-            ticket.processing_state = "failed"
+        if not result.get("success"):
+            raise RuntimeError(result.get("error") or "triage failed")
+        ticket.processing_state = "completed"
         db.commit()
 
-        # Phase 5: a fresh ticket changes the city-pulse aggregate
-        # (the new row shows up in trending) and may shift a
-        # ward's UHS score after analytics_agent. Drop the cache
-        # so the public map / dashboards see the new state on
-        # the next read instead of after the 15–30s TTL. Best-
-        # effort: a Redis outage just means the next read waits
-        # for the TTL to expire. arq's job function is sync, so
-        # this uses the sync invalidation helper.
         try:
             from app.services import cache
             cache.invalidate_analytics_sync()
@@ -188,23 +305,23 @@ def triage_ticket(ctx: dict, ticket_id: str) -> dict:
             pass
 
         return {
-            "ok": bool(result.get("success")),
+            "ok": True,
             "category": result.get("category"),
             "priority": result.get("priority_score"),
         }
     except Exception as e:
         db.rollback()
+        last = (ctx or {}).get("job_try", 1) >= MAX_TRIES
+        logger.warning("triage_attempt_failed", ticket_id=ticket_id, last=last, error=str(e))
         try:
             ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
             if ticket is not None:
-                ticket.processing_state = "failed"
+                ticket.processing_state = "failed" if last else "pending"
                 db.commit()
         except Exception:
             db.rollback()
-        # arq's Retry on RuntimeError / ValueError; we let
-        # anything else bubble. The producer is the ticket
-        # itself, not a user request, so the cost of a
-        # transient retry is small.
+        if last:
+            return {"ok": False}
         raise Retry(defer=10) from e
     finally:
         db.close()
@@ -213,6 +330,19 @@ def triage_ticket(ctx: dict, ticket_id: str) -> dict:
 @wraps(triage_ticket)
 async def triage_ticket_async(ctx: dict, ticket_id: str) -> dict:
     return await asyncio.to_thread(triage_ticket, ctx, ticket_id)
+
+
+async def maintenance(ctx: dict) -> None:
+    await asyncio.to_thread(_sweep)
+    await recover_triage()
+
+
+def _cron_jobs() -> list:
+    seconds = app_settings.SWEEP_INTERVAL_SECONDS
+    if seconds <= 0:
+        return []
+    every = min(max(seconds // 60, 1), 60)
+    return [cron(maintenance, minute=set(range(0, 60, every)), run_at_startup=True)]
 
 
 async def load_worker_graphs(ctx: dict) -> None:
@@ -233,6 +363,10 @@ class WorkerSettings:
     worker.
     """
     functions = [triage_ticket_async]
+    cron_jobs = _cron_jobs()
+    max_tries = MAX_TRIES
+    # A stored result would block the same job id, so a retry could not enqueue.
+    keep_result = 0
     redis_settings = _redis_settings() or RedisSettings(host="localhost", port=6379)
     on_startup = load_worker_graphs
     max_jobs = 1

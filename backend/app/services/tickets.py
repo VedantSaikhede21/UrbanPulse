@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
@@ -8,46 +9,50 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.agents import graph as agent_graph
+from app.auth.scope import ANONYMOUS_USER_ID, can_view_ticket, department_condition, own_department
+from app.city import CITY_NAME, is_valid_point
 from app.config import settings
-from app.db.models import Citizen, Ticket
-from app.services import audit
+from app.db.models import Ticket
+from app.services import audit, notifications
+from app.services.routing import CATEGORIES
 from app.services.sla import compute_expected_resolution
-from app.services.storage import get_storage
+from app.services.storage import get_storage, normalize_media_key, stored_key
 
 logger = structlog.get_logger(__name__)
 
-VALID_TICKET_STATUSES = ("reported", "assigned", "in_progress", "resolved", "verified")
+VALID_TICKET_STATUSES = ("reported", "assigned", "in_progress", "resolved", "needs_review", "verified")
+QUEUE_STATUSES = ("reported", "assigned", "in_progress", "needs_review")
+VALID_SEVERITIES = ("low", "medium", "high")
+MAX_DESCRIPTION_LENGTH = 2000
+
+# Moves a dept_head, admin or super_admin may make by hand. "resolved" is only
+# reached through /resolve, and "verified" only by approving a needs_review.
+MANAGER_TRANSITIONS = {
+    "reported": ("assigned", "in_progress"),
+    "assigned": ("reported", "in_progress"),
+    "in_progress": ("reported", "assigned"),
+    "resolved": ("in_progress", "needs_review"),
+    "needs_review": ("in_progress", "verified"),
+    "verified": ("in_progress",),
+}
 
 
 def _resolve_media_url(stored: Optional[str]) -> Optional[str]:
-    """Turn a stored media value into a fetchable URL.
+    """Turn a stored media value into a URL the browser can fetch now.
 
-    Phase 2.2 swap: the DB used to hold an absolute URL
-    (e.g. http://host:8000/uploads/abc.jpg). It now holds an
-    opaque storage key (e.g. `uploads/2026/09/05/abc.jpg` for
-    Supabase, or `/uploads/2026/09/05/abc.jpg` for local). We
-    re-sign on every read so the URL never goes stale in the
-    browser (Supabase signed URLs expire in 1h).
-
-    Pre-Phase-2.2 rows in the DB may still hold absolute URLs;
-    we detect that and pass them through unchanged so the
-    migration is not destructive for already-stored tickets.
+    Rows hold a storage key, signed afresh on every read. Older rows hold a URL
+    we once handed out; stored_key recovers the key from it. Links that are not
+    ours pass through unchanged.
     """
     if not stored:
         return None
-    # Heuristic: an absolute URL starts with a scheme. A storage
-    # key does not. Treating absolute URLs as already-resolved
-    # is the safe forward path; users with old tickets keep
-    # working until those tickets age out or are re-uploaded.
-    if "://" in stored:
+    key = stored_key(stored)
+    if key is None:
         return stored
     try:
-        return get_storage().public_url(stored)
+        return get_storage().public_url(key)
     except Exception:
-        # If the storage backend is misconfigured (e.g. bucket
-        # renamed in Supabase), do not 500 the whole ticket
-        # listing — return the raw key and let the frontend
-        # show a broken image rather than a 500.
+        # A misconfigured bucket must not 500 the whole ticket listing.
         return stored
 
 
@@ -95,22 +100,52 @@ def serialize_ticket(t: Ticket) -> dict:
             if getattr(t, "expected_resolution_at", None)
             else None
         ),
+        "escalated_at": (
+            t.escalated_at.isoformat() if getattr(t, "escalated_at", None) else None
+        ),
     }
 
 
-def list_tickets(db: Session, citizen_id: Optional[str]) -> List[dict]:
+def _page(query, limit: Optional[int], offset: int) -> List[dict]:
+    if offset:
+        query = query.offset(offset)
+    if limit:
+        query = query.limit(limit)
+    return [serialize_ticket(t) for t in query.all()]
+
+
+def list_tickets(
+    db: Session,
+    citizen_id: Optional[str],
+    department: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> List[dict]:
     query = db.query(Ticket)
     if citizen_id:
         query = query.filter(Ticket.citizen_id == citizen_id)
-    tickets = query.order_by(Ticket.created_at.desc()).all()
-    return [serialize_ticket(t) for t in tickets]
+    if department is not None:
+        query = query.filter(department_condition(db, department))
+    return _page(query.order_by(Ticket.created_at.desc(), Ticket.id), limit, offset)
+
+
+def officer_queue(db: Session, role: str, user_id: str, limit: Optional[int] = None, offset: int = 0) -> List[dict]:
+    """Open work: an officer's own, a dept_head's department, or the whole city."""
+    query = db.query(Ticket).filter(Ticket.status.in_(QUEUE_STATUSES))
+    if role == "officer":
+        query = query.filter(Ticket.assigned_officer_id == UUID(user_id))
+    elif role == "dept_head":
+        query = query.filter(department_condition(db, own_department(db, user_id)))
+    query = query.order_by(Ticket.priority_score.desc(), Ticket.created_at.asc(), Ticket.id)
+    return _page(query, limit, offset)
 
 
 def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_meters: float) -> List[dict]:
     rows = db.execute(
         text("""
             SELECT id FROM tickets
-            WHERE ST_DWithin(
+            WHERE NOT coalesce(is_spam, false) AND NOT coalesce(is_duplicate, false)
+              AND ST_DWithin(
                 location_geom,
                 ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
                 :radius
@@ -125,6 +160,15 @@ def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_m
     return [serialize_public_ticket(t) for t in tickets]
 
 
+# Emails, and runs of ten or more digits (phone, Aadhaar) with spaces or dashes.
+_CONTACTS = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d(?:[ -]?\d){9,}")
+
+
+def _hide_contacts(description: Optional[str]) -> Optional[str]:
+    """Residents sometimes type their number; the public map must not show it."""
+    return _CONTACTS.sub("[hidden]", description) if description else description
+
+
 def serialize_public_ticket(t: Ticket) -> dict:
     """Guest-facing shape for the public geospatial API.
 
@@ -136,7 +180,7 @@ def serialize_public_ticket(t: Ticket) -> dict:
         "id": str(t.id),
         "category": t.category,
         "severity": t.severity,
-        "description": t.description,
+        "description": _hide_contacts(t.description),
         "status": t.status,
         "latitude": t.latitude,
         "longitude": t.longitude,
@@ -152,17 +196,38 @@ def get_ticket(db: Session, ticket_id: str, role: str, user_id: str) -> dict:
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    # Citizens may only view their own tickets; staff roles may view any.
     # 404 (not 403) avoids revealing whether a ticket exists.
-    if role == "citizen" and user_id != "00000000-0000-0000-0000-000000000000":
-        if ticket.citizen_id is None or str(ticket.citizen_id) != user_id:
-            raise HTTPException(status_code=404, detail="Ticket not found")
+    if not can_view_ticket(db, role, user_id, ticket):
+        raise HTTPException(status_code=404, detail="Ticket not found")
     return serialize_ticket(ticket)
 
 
+def _refuse(message: str) -> None:
+    raise HTTPException(status_code=422, detail=message)
+
+
 def create_ticket(db: Session, role: str, user_id: str, body, background=None) -> dict:
+    if body.category not in CATEGORIES:
+        _refuse(f"Please choose one of these categories: {', '.join(CATEGORIES)}.")
+    if body.severity not in VALID_SEVERITIES:
+        _refuse("Severity must be low, medium or high.")
+    description = body.description
+    if description and len(description) > MAX_DESCRIPTION_LENGTH:
+        _refuse(f"Please keep the description under {MAX_DESCRIPTION_LENGTH} characters.")
+    if not is_valid_point(body.latitude, body.longitude):
+        _refuse(
+            f"This location is outside the area we cover. Please pick a spot in {CITY_NAME}."
+        )
+    try:
+        original_media_url = normalize_media_key(body.original_media_url)
+        voice_note_url = normalize_media_key(body.voice_note_url)
+    except ValueError:
+        _refuse("The attached file was not recognised. Please upload it again.")
+
+    # Only a resident owns a report. One filed by staff has no citizen; the
+    # audit row below records who filed it.
     citizen_id = None
-    if role == "citizen" and user_id != "00000000-0000-0000-0000-000000000000":
+    if role == "citizen" and user_id != ANONYMOUS_USER_ID:
         # Defense in depth: get_current_user already rejects non-UUID subs,
         # but a malformed citizen identity must never produce an unowned
         # ticket even if a future code path constructs AuthUser differently.
@@ -170,27 +235,20 @@ def create_ticket(db: Session, role: str, user_id: str, body, background=None) -
             citizen_id = UUID(user_id)
         except (ValueError, TypeError):
             raise HTTPException(status_code=401, detail="Invalid citizen identity")
-    else:
-        try:
-            first_citizen = db.query(Citizen).first()
-            if first_citizen:
-                citizen_id = first_citizen.id
-        except Exception:
-            db.rollback()
 
+    location_source = getattr(body, "location_source", None)
     ticket = Ticket(
         citizen_id=citizen_id,
         latitude=body.latitude,
         longitude=body.longitude,
-        location_source=getattr(body, "location_source", "gps") or "gps",
+        location_source=location_source if location_source in ("gps", "geocoded") else "gps",
         category=body.category,
         severity=body.severity,
-        description=body.description,
-        original_media_url=body.original_media_url,
-        voice_note_url=body.voice_note_url,
-        status=body.status,
-        priority_score=body.priority_score,
-        priority_reason=body.priority_reason,
+        description=description,
+        original_media_url=original_media_url,
+        voice_note_url=voice_note_url,
+        status="reported",
+        priority_score=2,
         # Phase 4: SLA countdown. Computed from the
         # configurable system_settings.sla_minutes_by_category
         # map; falls back to 24h if the row is missing or the
@@ -242,19 +300,24 @@ def create_ticket(db: Session, role: str, user_id: str, body, background=None) -
 
 
 async def _enqueue_triage_async(ticket_id: str) -> None:
-    """Background-task wrapper around queue.enqueue_triage.
-
-    Swallows all exceptions: a missing or unreachable Redis is
-    logged, the ticket stays in processing_state='pending', and
-    the operator can re-enqueue via the SSE endpoint or a future
-    maintenance job. The user request must never 5xx because
-    the worker is down.
+    """Background-task wrapper around queue.enqueue_triage, which falls back
+    to this process when Redis cannot take the job. The request must never
+    5xx over triage.
     """
     from app.queue import enqueue_triage
     try:
         await enqueue_triage(ticket_id)
     except Exception as e:  # pragma: no cover (defensive)
         logger.warning("enqueue_triage_async_failed", ticket_id=ticket_id, error=str(e))
+
+
+def invalidate_analytics() -> None:
+    """A status change shifts the open-ticket counts. Best-effort."""
+    try:
+        from app.services import cache
+        cache.invalidate_analytics_sync()
+    except Exception:
+        pass
 
 
 def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, user_id: str) -> dict:
@@ -268,10 +331,25 @@ def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, us
         UUID(ticket_id)
     except (ValueError, TypeError):
         raise HTTPException(status_code=404, detail="Ticket not found")
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update().first()
+    if not ticket or not can_view_ticket(db, role, user_id, ticket):
         raise HTTPException(status_code=404, detail="Ticket not found")
+    if role == "officer" and str(ticket.assigned_officer_id) != user_id:
+        raise HTTPException(status_code=403, detail="This ticket is not assigned to you")
     previous = ticket.status
+    if status == previous:
+        return serialize_ticket(ticket)
+    if status == "resolved":
+        raise HTTPException(status_code=409, detail="To resolve a ticket, submit a photo of the finished work.")
+    if role == "officer":
+        if (previous, status) != ("assigned", "in_progress"):
+            raise HTTPException(status_code=403, detail="Officers can only start work on an assigned ticket")
+    elif status not in MANAGER_TRANSITIONS.get(previous, ()):
+        raise HTTPException(status_code=409, detail=f"A {previous.replace('_', ' ')} ticket cannot be set to {status.replace('_', ' ')}")
+    if status == "assigned" and ticket.assigned_officer_id is None:
+        raise HTTPException(status_code=409, detail="Assign an officer to this ticket first")
+    if status == "reported":
+        ticket.assigned_officer_id = None
     ticket.status = status
     db.commit()
     db.refresh(ticket)
@@ -283,27 +361,20 @@ def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, us
         record_id=ticket_id,
         details={"from": previous, "to": status},
     )
-
-    # Phase 5: a status change shifts the open-ticket count
-    # behind city-pulse alerts and the ward trending aggregate.
-    # Drop the cache so the next read reflects the new state.
-    # Best-effort: a Redis outage just means the next read waits
-    # for the TTL. Run in a thread so the sync endpoint stays
-    # non-blocking on the (rare) Redis round-trip.
-    try:
-        from app.services import cache
-        cache.invalidate_analytics_sync()
-    except Exception:
-        pass
-
+    invalidate_analytics()
+    notifications.notify_status_change(db, ticket)
     return serialize_ticket(ticket)
 
 
 def delete_ticket(db: Session, ticket_id: str, role: str, user_id: Optional[str] = None) -> dict:
-    if not settings.DEV_ALLOW_DELETE:
+    if not settings.DEV_ALLOW_DELETE or settings.ENV != "development":
         raise HTTPException(status_code=403, detail="DELETE endpoint is disabled outside development")
     if role not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Admin or super_admin role required")
+    try:
+        UUID(ticket_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Ticket not found")
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")

@@ -5,6 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../ui/Toast';
 import { homeForRole } from './RoleGuard';
 import { apiFetch, apiUrl } from '../../lib/api';
+import { fetchPreferences } from '../../lib/preferences';
+import { avgUhs } from '../../lib/uhs';
+import { CommandPalette } from './CommandPalette';
 import {
   Menu, X, User, FileText, Map, AlertTriangle, BarChart2, CheckSquare, Settings, Play,
   HelpCircle, Home, Activity, Database, Users, Layers, ShieldCheck, LogOut
@@ -86,13 +89,18 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
     try {
       await signOut();
       toast({ type: 'success', title: 'Signed out', message: 'Your session has ended securely.' });
-      navigate('/auth/citizen-login', { replace: true });
+      navigate(currentRole === 'citizen' ? '/auth/citizen-login' : '/auth/staff-login', { replace: true });
     } catch {
       toast({ type: 'error', title: 'Sign out failed', message: 'Please try again.' });
     } finally {
       setSigningOut(false);
     }
   };
+
+  // Bring the saved map style to this device.
+  useEffect(() => {
+    if (user) fetchPreferences().catch(() => {});
+  }, [user]);
 
   // Live UHS ticker: fetch ward avg every 60s
   useEffect(() => {
@@ -101,10 +109,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
         const res = await apiFetch('/api/analytics/wards');
         if (!res.ok) return;
         const wards = await res.json();
-        if (wards.length > 0) {
-          const avg = wards.reduce((s: number, w: { uhs_score: number }) => s + w.uhs_score, 0) / wards.length;
-          setUhsScore(Math.round(avg * 10) / 10);
-        }
+        setUhsScore(avgUhs(wards));
       } catch {
         // silent fail — keep last known value
       }
@@ -129,7 +134,18 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
     };
   }, [sidebarOpen]);
 
-  const navItemsByRole: Record<UserRole, Array<{ label: string; path: string; icon: React.ReactNode }>> = {
+  type NavItem = { label: string; path: string; icon: React.ReactNode };
+  const queue: NavItem = { label: 'My Queue', path: '/officer', icon: <CheckSquare size={18} /> };
+  const profile: NavItem = { label: 'My Profile', path: '/officer/profile', icon: <User size={18} /> };
+  const deptOverview: NavItem = { label: 'Department Overview', path: '/dept', icon: <Layers size={18} /> };
+  const officerAdmin: NavItem = { label: 'Officers', path: '/dept/officers', icon: <Users size={18} /> };
+  const cityWide: NavItem[] = [
+    { label: 'City Analytics', path: '/admin/city-analytics', icon: <BarChart2 size={18} /> },
+    { label: 'Incident Map', path: '/admin/incident-map', icon: <Map size={18} /> },
+    { label: 'Escalation Monitor', path: '/admin/escalation', icon: <AlertTriangle size={18} /> },
+  ];
+  // Every page a role may open has a link here; the guards in App.tsx decide what that is.
+  const navItemsByRole: Record<UserRole, NavItem[]> = {
     public: [
       { label: 'Landing Page', path: '/', icon: <Home size={18} /> },
       { label: 'About System', path: '/about', icon: <HelpCircle size={18} /> },
@@ -143,28 +159,24 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
       { label: 'Profile & Reputation', path: '/citizen/profile', icon: <User size={18} /> },
       { label: 'Notifications', path: '/citizen/notifications', icon: <HelpCircle size={18} /> },
     ],
-    officer: [
-      { label: 'Queue Dashboard', path: '/officer', icon: <CheckSquare size={18} /> },
-      { label: 'Profile', path: '/officer/profile', icon: <User size={18} /> },
-    ],
+    officer: [queue, profile],
     dept: [
-      { label: 'Department Overview', path: '/dept', icon: <Layers size={18} /> },
+      deptOverview,
       { label: 'Dept Analytics', path: '/dept/analytics', icon: <BarChart2 size={18} /> },
-      { label: 'Officer Workload', path: '/dept/officers', icon: <Users size={18} /> },
+      officerAdmin, queue, profile,
     ],
-    admin: [
-      { label: 'City Analytics', path: '/admin/city-analytics', icon: <BarChart2 size={18} /> },
-      { label: 'Incident Map', path: '/admin/incident-map', icon: <Map size={18} /> },
-      { label: 'Escalation Monitor', path: '/admin/escalation', icon: <AlertTriangle size={18} /> },
-    ],
+    admin: [...cityWide, deptOverview, officerAdmin, queue, profile],
     superadmin: [
       { label: 'Admin Dashboard', path: '/super-admin', icon: <ShieldCheck size={18} /> },
       { label: 'User Management', path: '/super-admin/users', icon: <Users size={18} /> },
       { label: 'Routing Rules', path: '/super-admin/routing', icon: <Settings size={18} /> },
       { label: 'Audit Log', path: '/super-admin/audit', icon: <Database size={18} /> },
       { label: 'AI Console', path: '/super-admin/monitoring', icon: <Activity size={18} /> },
+      deptOverview, ...cityWide, queue, profile,
     ]
   };
+  const isCurrent = (path: string) =>
+    location.pathname === path || (path === '/officer' && location.pathname === '/officer/queue');
 
   const sharedNavItems = [
     { label: 'Live Agent Trace', path: '/trace', icon: <Play size={18} /> },
@@ -212,7 +224,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
             </span>
             <nav className="space-y-1">
               {currentNavItems.map((item) => {
-                const isActive = location.pathname === item.path;
+                const isActive = isCurrent(item.path);
                 return (
                   <Link
                     key={item.path}
@@ -238,7 +250,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
             </span>
             <nav className="space-y-1">
               {sharedNavItems.map((item) => {
-                const isActive = location.pathname === item.path;
+                const isActive = isCurrent(item.path);
                 return (
                   <Link
                     key={item.path}
@@ -304,6 +316,8 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
         </div>
       </aside>
 
+        <CommandPalette items={[...currentNavItems, ...sharedNavItems]} />
+
         {/* Main Content Area */}
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
         {/* Top Navbar — sticky so identity + logout are always reachable */}
@@ -359,7 +373,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
             <div className="hidden lg:flex items-center space-x-2 bg-brand-soft border border-brand-lime/10 px-3 py-1 rounded shrink-0">
               <Activity size={12} className="text-brand-lime animate-pulse shrink-0" />
               <span className="font-mono text-xs text-brand-lime whitespace-nowrap">
-                CITY UHS: <span className="font-bold">{uhsScore !== null ? uhsScore.toFixed(1) : '…'}</span>
+                CITY UHS: <span className="font-bold">{uhsScore !== null ? uhsScore.toFixed(1) : 'n/a'}</span>
               </span>
             </div>
 
@@ -448,7 +462,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
             <div className="flex-1 overflow-y-auto px-4 py-3">
               <nav className="space-y-1">
                 {currentNavItems.map((item) => {
-                  const isActive = location.pathname === item.path;
+                  const isActive = isCurrent(item.path);
                   return (
                     <Link
                       key={item.path}
@@ -470,7 +484,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
               <div className="pt-4 mt-4 border-t border-panel-border">
                 <nav className="space-y-1">
                   {sharedNavItems.map((item) => {
-                    const isActive = location.pathname === item.path;
+                    const isActive = isCurrent(item.path);
                     return (
                       <Link
                         key={item.path}

@@ -85,7 +85,7 @@ def _auth_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _create_ticket(client, test_citizen, lat=12.9715, lng=77.5945) -> dict:
+def _create_ticket(client, test_citizen, lat=19.0330, lng=73.0650) -> dict:
     if not test_citizen["token"]:
         test_citizen["token"] = _mint_token(test_citizen["id"], test_citizen["email"], "citizen")
     res = client.post(
@@ -155,7 +155,7 @@ def test_nearby_tickets_return_redacted_public_shape(client, test_citizen):
     created = _create_ticket(client, test_citizen)
     test_citizen["token"] = _mint_token(test_citizen["id"], test_citizen["email"], "citizen")
 
-    res = client.get("/api/tickets/near?latitude=12.9715&longitude=77.5945&radius_meters=5000")
+    res = client.get("/api/tickets/near?latitude=19.0330&longitude=73.0650&radius_meters=5000")
     assert res.status_code == 200
     near = res.json()
     assert len(near) >= 1
@@ -166,7 +166,7 @@ def test_nearby_tickets_return_redacted_public_shape(client, test_citizen):
 
 def test_nearby_tickets_are_public_without_auth(client, test_citizen):
     _create_ticket(client, test_citizen)
-    res = client.get("/api/tickets/near?latitude=12.9715&longitude=77.5945&radius_meters=5000")
+    res = client.get("/api/tickets/near?latitude=19.0330&longitude=73.0650&radius_meters=5000")
     assert res.status_code == 200
 
 
@@ -193,7 +193,7 @@ def test_update_status_rejects_unknown_status(client, db_engine, test_citizen):
 def test_update_status_accepts_valid_transition(client, db_engine, test_citizen):
     created = _create_ticket(client, test_citizen)
     officer_id = str(uuid.uuid4())
-    provision_officer(db_engine, officer_id, "officer", "Status Officer")
+    provision_officer(db_engine, officer_id, "admin", "Status Admin")
     officer_token = _mint_token(officer_id, "officer.demo@bbmp.gov.in", "officer")
 
     try:

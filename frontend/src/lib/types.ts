@@ -29,16 +29,19 @@ export interface Ticket {
   // Surfaced on internal dashboards so officers can prioritise tickets
   // approaching breach. Nullable for legacy rows pre-Phase-4 SLA work.
   expected_resolution_at?: string | null;
+  // Set once the ticket passed its deadline and was escalated.
+  escalated_at?: string | null;
 }
 
 export interface Ward {
   id: string;
   name: string;
-  uhs_score: number;
+  /** null when there are too few reports to score. */
+  uhs_score: number | null;
 }
 
 export interface CityPulse {
-  wards: { name: string; uhs_score: number }[];
+  wards: { name: string; uhs_score: number | null }[];
   critical_wards: number;
   trending_categories: { category: string; count: number }[];
   pulse_alerts: string[];

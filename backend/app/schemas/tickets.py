@@ -36,6 +36,8 @@ class TicketOut(BaseModel):
     # Phase 4: ISO8601 timestamp the citizen UI renders as a
     # countdown. Nullable for pre-migration rows.
     expected_resolution_at: Optional[str] = None
+    # When the ticket passed its deadline and was escalated; null otherwise.
+    escalated_at: Optional[str] = None
 
 
 class PublicTicketOut(BaseModel):

@@ -1,193 +1,140 @@
-import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle, FileText, Clock, CheckCircle2, Users,
-  Calendar, RotateCcw,
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { CheckCircle2, Search } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
-import type { Ticket, Officer } from '../../lib/types';
-
-
-const OPEN_STATUSES = ['reported', 'assigned', 'in_progress'];
-
-function statusBadgeValue(status: string): string {
-  if (status === 'reported') return 'new';
-  if (status === 'in_progress') return 'in progress';
-  return status;
-}
-
-function priorityBadgeValue(score: number): string {
-  if (score >= 3) return 'high';
-  if (score === 2) return 'medium';
-  return 'low';
-}
+import { Table, type Column } from '../../components/ui/Table';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, statusLabel } from '../../lib/ticketStatus';
+import {
+  apiJson, byUrgency, isDone, isOpen, isOverdue, ownOfficers, priorityLevel, shortId, useLoad,
+  type Me, type Routing, type StaffTicket,
+} from '../../lib/staff';
+import type { Officer } from '../../lib/types';
+import { ReviewQueue } from './ReviewQueue';
+import { TicketPanel } from './TicketPanel';
+import { LoadError, Spinner, Stat, StatusBadge, fieldClass, plainButton } from './ui';
 
 export const DepartmentDashboard: React.FC = () => {
   useDocumentTitle('Department Dashboard');
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [officers, setOfficers] = useState<Officer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('open');
+  const [openId, setOpenId] = useState<string | null>(null);
 
-  const loadData = () => {
-    setLoading(true);
-    setError(null);
-    // Officers come from the same endpoint OfficerManagement uses, so the
-    // headcount on this card can never drift from the real roster. The card
-    // used to read a hardcoded `OFFICER_COUNT = 4`.
-    Promise.all([apiFetch('/api/tickets'), apiFetch('/api/officers')])
-      .then(async ([ticketRes, officerRes]) => {
-        if (!ticketRes.ok) throw new Error(`API error (${ticketRes.status})`);
-        if (!officerRes.ok) throw new Error(`Officers API error (${officerRes.status})`);
-        return [await ticketRes.json(), (await officerRes.json()) as Officer[]] as const;
-      })
-      .then(([ticketData, officerData]) => {
-        setTickets(Array.isArray(ticketData) ? ticketData : ticketData.tickets);
-        setOfficers(officerData);
-        setLoading(false);
-      })
-      .catch(err => {
-        setError(err.message || 'Failed to load tickets');
-        setLoading(false);
-      });
+  const { data, error, loading, reload } = useLoad(async () => {
+    const [me, tickets, officers, routing] = await Promise.all([
+      apiJson<Me>('/api/me'),
+      apiJson<StaffTicket[]>('/api/tickets'),
+      apiJson<Officer[]>('/api/officers'),
+      apiJson<Routing>('/api/routing').catch(() => null),
+    ]);
+    return { me, tickets, officers: ownOfficers(officers, me), routing };
+  }, 30_000);
+
+  if (loading) return <Spinner label="Loading the department" />;
+  if (!data) return <LoadError title="Failed to load dashboard" message={error!} onRetry={reload} />;
+
+  const { me, tickets, officers, routing } = data;
+  const officerName = (id?: string | null) => officers.find(o => o.id === id)?.name;
+  const needle = search.trim().toLowerCase();
+  const matches = (t: StaffTicket) => {
+    const inStatus = status === 'all' ? true
+      : status === 'open' ? isOpen(t)
+      : status === 'overdue' ? isOverdue(t)
+      : status === 'unassigned' ? !isDone(t) && !t.assigned_officer_id
+      : t.status === status;
+    return inStatus && (!needle
+      || `${t.id} ${t.category} ${t.description ?? ''} ${officerName(t.assigned_officer_id) ?? ''}`.toLowerCase().includes(needle));
   };
+  const rows = tickets.filter(matches).sort(byUrgency);
+  const selected = tickets.find(t => t.id === openId);
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const totalTickets = tickets.length;
-  // Only active field officers count towards a department's capacity. Kept
-  // identical to the filter AdminDashboard uses so both dashboards report the
-  // same headcount for the same /api/officers roster.
-  const activeOfficerCount = officers.filter(o => o.is_active && o.role === 'officer').length;
-  const openTickets = tickets.filter(t => OPEN_STATUSES.includes(t.status)).length;
-  const recentTickets = [...tickets]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 5);
-
-  if (error) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen">
-        <div className="flex flex-col items-center justify-center py-24">
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-status-escalated" />
-          </div>
-          <h3 className="text-base font-semibold mb-1.5">Failed to load dashboard</h3>
-          <p className="text-sm text-gray-400 max-w-xs mb-5">{error}</p>
-          <button
-            type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim transition-all disabled:opacity-50"
-          >
-            <RotateCcw size={14} className={loading ? 'animate-spin' : ''} />
-            Retry
-          </button>
+  const columns: Column<StaffTicket>[] = [
+    { key: 'id', header: 'Ticket', accessor: t => <span className="font-mono text-text-tertiary">{shortId(t.id)}</span> },
+    {
+      key: 'category', header: 'Problem', sortable: true, sortValue: t => t.category,
+      accessor: t => (
+        <div className="max-w-[18rem]">
+          <p className="font-medium">{t.category}</p>
+          <p className="truncate text-text-tertiary">{t.description}</p>
         </div>
-      </div>
-    );
-  }
+      ),
+    },
+    {
+      key: 'status', header: 'Status', sortable: true, sortValue: t => statusLabel(t.status),
+      accessor: t => <StatusBadge status={t.status} />,
+    },
+    { key: 'priority', header: 'Priority', sortable: true, sortValue: t => t.priority_score, accessor: t => <Badge type="priority" value={priorityLevel(t.priority_score)} /> },
+    {
+      key: 'due', header: 'Deadline', sortable: true,
+      sortValue: t => (t.expected_resolution_at ? new Date(t.expected_resolution_at) : null),
+      accessor: t => <SlaCountdown expectedResolutionAt={t.expected_resolution_at} status={t.status} />,
+    },
+    {
+      key: 'officer', header: 'Officer', sortable: true, sortValue: t => officerName(t.assigned_officer_id),
+      accessor: t => officerName(t.assigned_officer_id) ?? (t.assigned_officer_id ? shortId(t.assigned_officer_id) : <span className="text-status-progress">Unassigned</span>),
+    },
+    {
+      key: 'open', header: '', align: 'right',
+      accessor: t => (
+        <button type="button" className={plainButton} aria-label={`Open ticket ${shortId(t.id)}`}
+          onClick={e => { e.stopPropagation(); setOpenId(t.id); }}>
+          {isDone(t) ? 'View' : t.assigned_officer_id ? 'Reassign' : 'Assign'}
+        </button>
+      ),
+    },
+  ];
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
       <div className="border-b border-panel-border pb-6">
         <h1 className="text-2xl font-serif italic font-bold">Department Dashboard</h1>
-        <p className="text-gray-500 text-xs mt-1">
-          Overview of department tickets, open items, and recent activity.
+        <p className="text-text-tertiary text-xs mt-1">
+          {me.role === 'dept_head' && me.department ? `${me.department} department` : 'All departments'}: assign work, review repairs and watch deadlines.
         </p>
       </div>
 
-      {loading ? (
-        <div role="status" aria-live="polite" className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-          <div className="space-y-3">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <SkeletonCard key={i} />
-            ))}
-          </div>
-        </div>
-      ) : tickets.length === 0 ? (
-        <EmptyState
-          icon={CheckCircle2}
-          title="No tickets in the system"
-          message="Tickets will appear here once residents submit reports."
-          action={{ label: 'Retry', onClick: loadData }}
-        />
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-panel-card border border-panel-border p-5 rounded flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 block">Total Tickets</span>
-                <span className="text-2xl font-serif italic font-bold block">{totalTickets}</span>
-              </div>
-              <div className="w-10 h-10 rounded bg-panel-bg flex items-center justify-center text-gray-400 border border-panel-border">
-                <FileText size={18} />
-              </div>
-            </div>
-            <div className="bg-panel-card border border-panel-border p-5 rounded flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 block">Open</span>
-                <span className="text-2xl font-serif italic font-bold block">{openTickets}</span>
-              </div>
-              <div className="w-10 h-10 rounded bg-status-progress/10 flex items-center justify-center text-status-progress border border-status-progress/30">
-                <Clock size={18} />
-              </div>
-            </div>
-            <div className="bg-panel-card border border-panel-border p-5 rounded flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 block">Active Officers</span>
-                <span className="text-2xl font-serif italic font-bold block">
-                  {loading ? '—' : activeOfficerCount}
-                </span>
-              </div>
-              <div className="w-10 h-10 rounded bg-status-new/10 flex items-center justify-center text-status-new border border-status-new/30">
-                <Users size={18} />
-              </div>
-            </div>
-          </div>
+      {error && <p role="alert" className="text-xs text-status-escalated">Refresh failed: {error}</p>}
 
-          <div>
-            <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
-              <Clock size={14} /> Recent Tickets
-            </h3>
-            <div className="space-y-2">
-              {recentTickets.map(t => (
-                <div key={t.id} className="bg-panel-card border border-panel-border rounded-lg p-4 flex items-center justify-between">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs font-mono text-gray-500">#{t.id.slice(0, 8)}</span>
-                      <Badge type="status" value={statusBadgeValue(t.status)} />
-                    </div>
-                    <p className="font-medium text-sm truncate">{t.category}</p>
-                    {t.description && (
-                      <p className="text-xs text-gray-500 truncate">{t.description}</p>
-                    )}
-                    <span className="text-xs text-gray-600 flex items-center gap-1 mt-1">
-                      <Calendar size={10} /> {new Date(t.created_at).toLocaleDateString()}
-                    </span>
-                    <SlaCountdown
-                      expectedResolutionAt={t.expected_resolution_at}
-                      status={t.status}
-                    />
-                  </div>
-                  <div className="shrink-0 ml-3">
-                    <Badge type="priority" value={priorityBadgeValue(t.priority_score)} />
-                  </div>
-                </div>
-              ))}
-            </div>
+      <div className="grid grid-cols-5 gap-4">
+        <Stat label="Total tickets" value={tickets.length} />
+        <Stat label="Open" value={tickets.filter(isOpen).length} />
+        <Stat label="Overdue" value={tickets.filter(t => isOverdue(t)).length} tone="text-status-escalated" />
+        <Stat label="To review" value={tickets.filter(t => t.status === 'needs_review').length} tone="text-status-progress" />
+        <Stat label="Active officers" value={officers.filter(o => o.is_active && o.role === 'officer').length} />
+      </div>
+
+      <ReviewQueue tickets={tickets.filter(t => t.status === 'needs_review').sort(byUrgency)} officers={officers} onDone={reload} />
+
+      <section aria-label="Tickets" className="space-y-3">
+        <h2 className="text-sm font-semibold">Tickets</h2>
+        <div className="flex gap-3">
+          <div className="relative flex-1">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+            <input data-search-input type="search" aria-label="Search tickets" placeholder="Search by ticket, problem or officer"
+              value={search} onChange={e => setSearch(e.target.value)} className={`${fieldClass} pl-9`} />
           </div>
-        </>
+          <select aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value)} className={`${fieldClass} !w-48`}>
+            <option value="open">All open</option>
+            <option value="unassigned">Unassigned</option>
+            <option value="overdue">Overdue</option>
+            {[...OPEN_TICKET_STATUSES, ...RESOLVED_TICKET_STATUSES].map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
+            <option value="all">Everything</option>
+          </select>
+        </div>
+        {tickets.length === 0 ? (
+          <EmptyState icon={CheckCircle2} title="No tickets yet" message="Tickets appear here once residents submit reports." />
+        ) : (
+          <div className="bg-panel-card border border-panel-border rounded-lg overflow-hidden">
+            <Table columns={columns} data={rows} keyAccessor={t => t.id} pageSize={10} onRowClick={t => setOpenId(t.id)}
+              emptyState={{ title: 'Nothing matches', message: 'Change the search or the status filter.' }} />
+          </div>
+        )}
+      </section>
+
+      {selected && (
+        <TicketPanel ticket={selected} officers={officers} routing={routing} role={me.role}
+          onClose={() => setOpenId(null)} onChanged={reload} />
       )}
     </div>
   );

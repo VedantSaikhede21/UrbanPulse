@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Map, Home, Users, ArrowRight } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
@@ -24,6 +25,9 @@ const NAV = [
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const { pathname } = useLocation();
   const hideNav = pathname.startsWith('/auth/');
+  // A signed-in visitor gets a way back to their own pages, not a login link.
+  const { user } = useAuth();
+  const nav = user ? NAV.filter(n => n.to !== '/auth/citizen-login') : NAV;
 
   if (hideNav) {
     return <div className="min-h-screen bg-background text-foreground font-sans">{children}</div>;
@@ -56,7 +60,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
           </Link>
 
           <nav aria-label="Main" className="flex items-center gap-1">
-            {NAV.map(({ to, label, icon: Icon, compact }) => {
+            {nav.map(({ to, label, icon: Icon, compact }) => {
               const active = to === '/' ? pathname === '/' : pathname.startsWith(to);
               return (
                 <Link
@@ -80,10 +84,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
               );
             })}
             <Link
-              to="/auth/staff-login"
+              to={user ? '/auth/post-login' : '/auth/staff-login'}
               className="ml-1 inline-flex h-11 items-center gap-1.5 rounded-md bg-brand-lime px-3.5 text-sm font-semibold text-background transition-colors hover:bg-brand-lime-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
-              Staff login
+              {user ? 'My dashboard' : 'Staff login'}
               <ArrowRight size={14} aria-hidden="true" />
             </Link>
           </nav>

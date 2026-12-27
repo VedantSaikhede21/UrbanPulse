@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
+// 127.0.0.1, not localhost: localhost can resolve to ::1 first, where the
+// Docker-published listener resets connections.
+const apiTarget = process.env.DEV_API_TARGET || 'http://127.0.0.1:8000';
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -14,9 +18,13 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        // 127.0.0.1, not localhost: localhost resolves to ::1 first on this
-        // host and the Docker-published IPv6 listener is broken (resets).
-        target: 'http://127.0.0.1:8000',
+        target: apiTarget,
+        changeOrigin: true,
+        secure: false,
+      },
+      // Locally stored photos and voice notes are served by the backend.
+      '/uploads': {
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
       },

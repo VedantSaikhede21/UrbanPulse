@@ -1,11 +1,153 @@
+import os
+import random
 import uuid
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from geoalchemy2 import WKTElement
 from app.db.session import engine, SessionLocal, Base
-from app.db.models import Ward, Citizen, Officer, Department, Ticket, AuditLog
-from app.city import CITY_NAME, WARDS
-from app.db.seed_locations import location_for, place_for
+from app.db.models import AgentLog, AuditLog, Citizen, Department, Notification, Officer, Ticket, Ward
+from app.city import CITY_NAME, WARDS, ward_for_point
+from app.db.seed_locations import SEED_LOCATIONS
+from app.services.notifications import STATUS_MESSAGES
+from app.services.sla import DEFAULT_SLA_MAP
+from app.services.storage import get_storage
+
+#: The first seeded resident gets this id, which is the one the local test login
+#: hands to citizen@x.demo, so that account has reports to look at.
+DEMO_CITIZEN_ID = uuid.uuid5(uuid.NAMESPACE_DNS, "cit")
+
+DEMO_ASSETS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "demo-assets")
+
+# category -> (department, seed location keys, sample complaints)
+CATEGORIES = {
+    "Roads & Potholes": ("Roads", ("pothole", "road_damage", "airoli", "belapur"), ("Deep pothole next to the bus stop", "Road surface broken after digging work")),
+    "Water Leak": ("Water", ("water_leak", "sewage"), ("Water pipe leaking onto the road", "Drain water overflowing on the footpath")),
+    "Garbage & Sanitation": ("Sanitation", ("garbage", "dumping"), ("Garbage bin overflowing for two days", "Construction rubble dumped by the roadside")),
+    "Streetlight & Electrical": ("Electrical", ("streetlight",), ("Streetlight off along the whole lane", "Loose cable hanging from a light pole")),
+    "Signage & Hazards": ("Roads", ("pothole", "streetlight"), ("Missing sign at a school crossing", "Open manhole cover near the market")),
+}
+
+# (status, age, past its deadline)
+AGES = [
+    ("reported", "new", False), ("assigned", "new", False), ("in_progress", "new", False),
+    ("needs_review", "new", False), ("resolved", "new", False), ("verified", "new", False),
+    ("assigned", "days", True), ("in_progress", "days", True), ("needs_review", "days", True),
+    ("verified", "weeks", False), ("resolved", "weeks", False), ("verified", "months", False),
+    ("verified", "months", False), ("verified", "months", False), ("reported", "new", False),
+    ("in_progress", "weeks", True),
+]
+
+
+def _demo_photo(filename: str):
+    path = os.path.join(DEMO_ASSETS, filename)
+    if not os.path.exists(path):
+        return None
+    ext = filename.rsplit(".", 1)[1]
+    with open(path, "rb") as fh:
+        return get_storage().save_bytes(
+            fh.read(), ext, "image/jpeg" if ext == "jpg" else f"image/{ext}", prefix="demo"
+        )
+
+
+def _seed_tickets(db: Session, citizens, departments, officers):
+    """96 sample tickets across every area, category and status.
+
+    Ages are relative to now and the random seed is fixed, so a re-run gives the
+    same picture.
+    """
+    rng = random.Random(42)
+    now = datetime.now(timezone.utc)
+    categories = list(CATEGORIES)
+    photos = {
+        "Roads & Potholes": (_demo_photo("pothole-before.webp"), _demo_photo("road-repair-after.jpg")),
+        "Garbage & Sanitation": (_demo_photo("garbage-dumping.jpg"), None),
+        "Streetlight & Electrical": (None, _demo_photo("streetlight-led.jpg")),
+    }
+    by_area = {w.name: [k for k, v in SEED_LOCATIONS.items() if ward_for_point(v[0], v[1]) == w] for w in WARDS}
+
+    for i in range(96):
+        status, age, late = AGES[i % len(AGES)]
+        area = WARDS[(i + i // 7) % len(WARDS)]
+        category = categories[(i + i // len(categories)) % len(categories)]
+        dept, keys, texts = CATEGORIES[category]
+        lat, lng, place = SEED_LOCATIONS[rng.choice(by_area[area.name])]
+        lon_min, lat_min, lon_max, lat_max = area.bounds
+        lat = min(lat_max - 0.001, max(lat_min + 0.001, lat + rng.uniform(-0.006, 0.006)))
+        lng = min(lon_max - 0.001, max(lon_min + 0.001, lng + rng.uniform(-0.006, 0.006)))
+
+        sla = timedelta(minutes=DEFAULT_SLA_MAP[category])
+        if late:
+            hours = {"days": rng.uniform(72, 120), "weeks": rng.uniform(240, 400)}[age]
+        else:
+            hours = {"new": rng.uniform(0.6, 5), "days": 48, "weeks": rng.uniform(200, 500),
+                     "months": rng.uniform(30 * 24, 170 * 24)}[age]
+        created = now - timedelta(hours=hours)
+        deadline = created + sla
+        steps = ["reported"]
+        if status != "reported":
+            steps.append("assigned")
+        if status not in ("reported", "assigned"):
+            steps.append("in_progress")
+        if status in ("needs_review", "resolved", "verified"):
+            steps.append("needs_review" if status == "needs_review" else "resolved")
+        if status == "verified":
+            steps.append("verified")
+        # Events fall inside the ticket's life; closed work finishes before its deadline.
+        span = min(timedelta(hours=hours), sla) * 0.8
+        times = [created + span * (n / len(steps)) for n in range(len(steps))]
+
+        severity = rng.choice(["low", "medium", "medium", "high"])
+        assigned = officers[dept] if status != "reported" else None
+        before, after = photos.get(category, (None, None))
+        owner = citizens[i % len(citizens)]
+        ticket = Ticket(
+            citizen_id=owner.id,
+            latitude=lat,
+            longitude=lng,
+            location_source="gps",
+            category=category,
+            severity=severity,
+            description=f"{rng.choice(texts)} near {place}. (Sample report)",
+            status=status,
+            priority_score={"low": 1, "medium": 2, "high": 3}[severity],
+            priority_reason=f"Sample data: {severity} severity.",
+            department_id=departments[dept].id,
+            assigned_officer_id=assigned.id if assigned else None,
+            processing_state="completed",
+            original_media_url=before,
+            closure_media_url=after if status in ("needs_review", "resolved", "verified") else None,
+            verification_reason={
+                "verified": "Sample data: marked as checked for this demo.",
+                "needs_review": "Sample data: the repair photo needs a person to check it.",
+            }.get(status),
+            expected_resolution_at=deadline,
+            escalated_at=deadline + timedelta(minutes=15) if late else None,
+            created_at=created,
+            updated_at=times[-1],
+        )
+        db.add(ticket)
+        db.flush()
+        if assigned:
+            db.add(AgentLog(
+                ticket_id=ticket.id, agent_name="Routing Agent", action="Assigned to department",
+                reasoning=f"Sample data: sent to {dept}.",
+                created_at=created + timedelta(minutes=rng.randint(2, 25)),
+            ))
+        events = list(zip(steps, times))
+        if late:
+            events.append(("escalated", ticket.escalated_at))
+        for step, at in events:
+            db.add(Notification(
+                citizen_id=owner.id, ticket_id=ticket.id,
+                type="alert" if step == "escalated" else "status" if step in ("resolved", "verified") else "info",
+                title=f"{category} · {step.replace('_', ' ')}",
+                message=STATUS_MESSAGES[step].format(dept=dept),
+                read=now - at > timedelta(days=2),
+                created_at=at,
+            ))
+    db.commit()
+
 
 def seed_db():
     from app.config import settings
@@ -50,6 +192,8 @@ def seed_db():
         # Clear existing data to prevent duplicates
         print("Clearing existing data...")
         db.query(AuditLog).delete()
+        db.query(Notification).delete()
+        db.query(AgentLog).delete()
         db.query(Ticket).delete()
         db.query(Officer).delete()
         db.query(Department).delete()
@@ -67,18 +211,26 @@ def seed_db():
             ward = Ward(
                 name=w.name,
                 boundary=WKTElement(w.wkt, srid=4326),
-                uhs_score=w.uhs_score
             )
             db.add(ward)
         db.commit()
 
         # 5. Seed Citizens
         print("Seeding Citizens...")
-        citizen_alice = Citizen(email="alice@example.com", name="Alice Sharma", reputation_score=110)
+        citizen_alice = Citizen(id=DEMO_CITIZEN_ID, email="alice@example.com", name="Alice Sharma", reputation_score=110)
         citizen_bob = Citizen(email="bob@example.com", name="Bob Fernandes", reputation_score=85)
         citizen_charlie = Citizen(email="charlie@example.com", name="Charlie Patel", reputation_score=150)
         
-        db.add_all([citizen_alice, citizen_bob, citizen_charlie])
+        # Enough residents that nobody has over ten reports in a day, which the
+        # fraud check would flag as spam.
+        others = [
+            Citizen(email=f"resident{n}@example.com", name=name, reputation_score=100)
+            for n, name in enumerate((
+                "Deepa Nair", "Eshan Kulkarni", "Fatima Shaikh", "Gaurav Pawar", "Hema Iyer",
+                "Imran Ansari", "Jaya Mhatre", "Kiran Bhosale", "Lata Joshi",
+            ), start=1)
+        ]
+        db.add_all([citizen_alice, citizen_bob, citizen_charlie, *others])
         db.commit()
 
         # 6. Seed Departments and link Officers
@@ -116,47 +268,15 @@ def seed_db():
         db.commit()
 
         # 7. Seed Tickets
-        # Coordinates resolve inside real Navi Mumbai wards so the
-        # ST_Contains ward join in analytics.py attributes them correctly.
+        # Coordinates resolve inside the serviced areas so the ST_Contains join
+        # in services/ward_health.py attributes them correctly.
         print("Seeding Tickets...")
-        ticket_1 = Ticket(
-            citizen_id=citizen_alice.id,
-            latitude=location_for("pothole")[0],
-            longitude=location_for("pothole")[1],
-            location_source="gps",
-            category="Roads & Potholes",
-            severity="medium",
-            description=f"Deep pothole right near the bus stop at {place_for('pothole')}. Hazardous for bikers.",
-            status="assigned",
-            priority_score=2,
-            assigned_officer_id=officer_dave.id
+        _seed_tickets(
+            db,
+            [citizen_alice, citizen_bob, citizen_charlie, *others],
+            {d.name: d for d in (dept_roads, dept_water, dept_sanitation, dept_electrical)},
+            {o.department: o for o in (officer_dave, officer_elisa, officer_frank, officer_grace)},
         )
-        ticket_2 = Ticket(
-            citizen_id=citizen_bob.id,
-            latitude=location_for("water_leak")[0],
-            longitude=location_for("water_leak")[1],
-            location_source="gps",
-            category="Water Leak",
-            severity="high",
-            description=f"Main pipe line burst near {place_for('water_leak')}, water is spraying over the sidewalk.",
-            status="reported",
-            priority_score=3
-        )
-        ticket_3 = Ticket(
-            citizen_id=citizen_charlie.id,
-            latitude=location_for("garbage")[0],
-            longitude=location_for("garbage")[1],
-            location_source="gps",
-            category="Garbage & Sanitation",
-            severity="low",
-            description=f"Overflowing dumpsters behind the commercial market space at {place_for('garbage')}.",
-            status="in_progress",
-            priority_score=1,
-            assigned_officer_id=officer_frank.id
-        )
-        
-        db.add_all([ticket_1, ticket_2, ticket_3])
-        db.commit()
 
         print("Database seeded successfully with all initial data models!")
     except Exception as e:

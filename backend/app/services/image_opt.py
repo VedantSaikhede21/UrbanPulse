@@ -45,13 +45,33 @@ MAX_LONG_EDGE = 1600
 JPEG_QUALITY = 85
 
 
+def read_gps(content: bytes) -> Optional[Tuple[float, float]]:
+    """Return the (latitude, longitude) a camera wrote into a photo, if any."""
+    try:
+        from PIL import Image
+
+        gps = Image.open(io.BytesIO(content)).getexif().get_ifd(0x8825)
+        point = []
+        for ref_tag, value_tag, negative in ((1, 2, "S"), (3, 4, "W")):
+            degrees, minutes, seconds = (float(v) for v in gps[value_tag])
+            value = degrees + minutes / 60 + seconds / 3600
+            point.append(-value if gps.get(ref_tag) == negative else value)
+        lat, lng = point
+        # 0,0 is what a camera writes when it had no fix.
+        if (lat or lng) and -90 <= lat <= 90 and -180 <= lng <= 180:
+            return lat, lng
+    except Exception:
+        pass
+    return None
+
+
 def optimize_image(content: bytes, content_type: str) -> Tuple[bytes, str]:
     """Downscale a citizen photo to MAX_LONG_EDGE and re-encode.
 
     Args:
         content: Raw image bytes (already magic-byte-validated
             by the caller — the upload endpoint checks
-            ``validate_file_signature_bytes`` first).
+            ``validate_file_signature`` first).
         content_type: MIME type, e.g. ``image/jpeg``. Only
             ``image/*`` content is optimized; anything else
             passes through unchanged.
@@ -99,9 +119,12 @@ def optimize_image(content: bytes, content_type: str) -> Tuple[bytes, str]:
         img.mode == "P" and "transparency" in img.info
     )
 
-    # Idempotency: small enough AND already a good format → no-op.
+    # Idempotency: small enough AND already a good format → no-op. A file that
+    # carries metadata is always re-encoded, so GPS is never stored.
+    has_metadata = bool(img.getexif()) or any(k in img.info for k in ("exif", "xmp", "XML:com.adobe.xmp"))
+    img.info = {k: v for k, v in img.info.items() if k in ("icc_profile", "transparency")}
     w, h = img.size
-    if max(w, h) <= MAX_LONG_EDGE:
+    if max(w, h) <= MAX_LONG_EDGE and not has_metadata:
         if (content_type == "image/jpeg" and img.mode == "RGB") or (
             content_type == "image/png" and has_alpha
         ):

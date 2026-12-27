@@ -31,6 +31,57 @@ const sizeStyles: Record<ConfirmSize, string> = {
   lg: 'max-w-lg',
 };
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keyboard behaviour shared by every dialog: move focus in, keep Tab inside,
+ * close on Escape, put focus back where it was. `onClose` is read through a ref
+ * so a parent that re-renders does not steal focus back on every render.
+ */
+export function useModalFocus(isOpen: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    (node?.querySelector<HTMLElement>('[data-autofocus]') ?? node)?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Only the dialog on top reacts when one is opened over another.
+      const dialogs = document.querySelectorAll('[aria-modal="true"]');
+      if (!node || !dialogs[dialogs.length - 1]?.contains(node)) return;
+      if (e.key === 'Escape') closeRef.current();
+      if (e.key !== 'Tab') return;
+      const items = node.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (items.length === 0) return e.preventDefault();
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === node || !node.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !node.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previous?.focus();
+    };
+  }, [isOpen]);
+
+  return ref;
+}
+
 export function ConfirmModal({
   isOpen,
   onClose,
@@ -43,47 +94,9 @@ export function ConfirmModal({
   cancelLabel = 'Cancel',
   confirmLoading = false,
 }: ConfirmModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null);
-  const previousActiveElement = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      previousActiveElement.current = document.activeElement as HTMLElement;
-      modalRef.current?.focus();
-      document.body.style.overflow = 'hidden';
-
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-          onClose();
-        }
-        if (e.key === 'Tab') {
-          // Focus trap
-          const focusableElements = modalRef.current?.querySelectorAll<HTMLElement>(
-            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-          );
-          if (!focusableElements || focusableElements.length === 0) return;
-
-          const firstElement = focusableElements[0];
-          const lastElement = focusableElements[focusableElements.length - 1];
-
-          if (e.shiftKey && document.activeElement === firstElement) {
-            e.preventDefault();
-            lastElement.focus();
-          } else if (!e.shiftKey && document.activeElement === lastElement) {
-            e.preventDefault();
-            firstElement.focus();
-          }
-        }
-      };
-
-      document.addEventListener('keydown', handleKeyDown);
-      return () => {
-        document.removeEventListener('keydown', handleKeyDown);
-        document.body.style.overflow = '';
-        previousActiveElement.current?.focus();
-      };
-    }
-  }, [isOpen, onClose]);
+  // Closing mid-request would hide whether it worked.
+  const close = () => { if (!confirmLoading) onClose(); };
+  const modalRef = useModalFocus(isOpen, close);
 
   if (!isOpen) return null;
 
@@ -99,7 +112,7 @@ export function ConfirmModal({
     >
       <div
         className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-fade-in"
-        onClick={onClose}
+        onClick={close}
         aria-hidden="true"
       />
       <div
@@ -146,7 +159,6 @@ export function ConfirmModal({
             size="md"
             onClick={onConfirm}
             loading={confirmLoading}
-            autoFocus
           >
             {confirmLabel}
           </Button>

@@ -2,18 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Loader, CheckCircle2, AlertCircle, AlertTriangle, Sparkles, Activity, Wifi, WifiOff } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch, apiUrl } from '../../lib/api';
+import { apiFetch } from '../../lib/api';
+import { useTriageStream } from '../../hooks/useTriageStream';
 import { Skeleton, SkeletonText } from '../../components/ui/Skeleton';
 import type { Ticket } from '../../lib/types';
-
-interface AgentStep {
-  agent: string;
-  action: string;
-  reasoning: string;
-  node: string;
-  status: 'running' | 'done' | 'error';
-  result?: Record<string, unknown>;
-}
 
 const AGENT_ICONS: Record<string, string> = {
   'CX Agent': '🌐',
@@ -54,86 +46,43 @@ export const ProcessingPage: React.FC = () => {
   useDocumentTitle('Processing Report');
   const { ticketId } = useParams<{ ticketId: string }>();
   const navigate = useNavigate();
-  const [steps, setSteps] = useState<AgentStep[]>([]);
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [parseErrors, setParseErrors] = useState(0);
-  const [result, setResult] = useState<Record<string, unknown> | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'error'>('connecting');
+  const [run, setRun] = useState(0);
+  const { steps, phase, result, error: streamError, connected } = useTriageStream(ticketId ?? null, run);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [aiDegraded, setAiDegraded] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const esRef = useRef<EventSource | null>(null);
-  const doneRef = useRef(false);
-  const stepsRef = useRef<AgentStep[]>([]);
+  const done = phase === 'done';
+  const error = retryError ?? streamError;
+  const connectionStatus = phase === 'lost' ? 'error' : connected ? 'connected' : 'connecting';
 
   useEffect(() => {
-    if (!ticketId) return;
+    if (!done) return;
+    // Whether triage ran without AI is the server's answer, not the stream's.
+    apiFetch(`/api/tickets/${ticketId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((t: Ticket | null) => setAiDegraded(Boolean(t?.ai_degraded)))
+      .catch(() => {
+        // best-effort; banner just won't appear
+      });
+  }, [done, ticketId]);
 
-    setConnectionStatus('connecting');
-    setSteps([]);
-    setDone(false);
-    setError(null);
-    setParseErrors(0);
-    setResult(null);
-    doneRef.current = false;
-    stepsRef.current = [];
-
-    const es = new EventSource(apiUrl(`/api/tickets/${ticketId}/process`));
-    esRef.current = es;
-
-    es.onopen = () => {
-      setConnectionStatus('connected');
-    };
-
-    es.onmessage = (event) => {
-      try {
-        const data: AgentStep = JSON.parse(event.data);
-
-        if (data.status === 'done' && data.node === 'END') {
-          doneRef.current = true;
-          setDone(true);
-          setResult(data.result ?? null);
-          es.close();
-          // Fetch the ticket to learn whether the pipeline ran in
-          // fallback mode; ai_degraded comes from the server's view of
-          // GEMINI_AVAILABLE, not from the SSE event.
-          apiFetch(`/api/tickets/${ticketId}`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((t: Ticket | null) => {
-              if (t?.ai_degraded) setAiDegraded(true);
-            })
-            .catch(() => {
-              // best-effort; banner just won't appear
-            });
-          return;
-        }
-
-        if (data.status === 'error') {
-          setError(data.reasoning);
-          es.close();
-          return;
-        }
-
-        setSteps(prev => {
-          const next = [...prev, data];
-          stepsRef.current = next;
-          return next;
-        });
-      } catch {
-        setParseErrors(prev => prev + 1);
+  async function tryAgain() {
+    setRetryError(null);
+    setRetrying(true);
+    try {
+      if (phase === 'failed') {
+        const res = await apiFetch(`/api/tickets/${ticketId}/retry-triage`, { method: 'POST' });
+        // 409: it is no longer failed, so just follow it again.
+        if (!res.ok && res.status !== 409) throw new Error();
       }
-    };
-
-    es.onerror = () => {
-      setConnectionStatus('error');
-      if (!doneRef.current && stepsRef.current.length === 0) {
-        setError('Connection to the AI pipeline was lost. Please check your network and try again.');
-      }
-      es.close();
-    };
-
-    return () => es.close();
-  }, [ticketId]);
+      setRun(r => r + 1);
+    } catch {
+      setRetryError('Could not restart just now. Please try again in a minute.');
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   useEffect(() => {
     if (done) {
@@ -153,18 +102,20 @@ export const ProcessingPage: React.FC = () => {
 
       <div className="border-b border-panel-border pb-6">
         <div className="flex items-center gap-2 text-brand-lime mb-1">
-          <Sparkles size={18} className={done ? '' : 'animate-pulse'} />
+          <Sparkles size={18} className={done || error ? '' : 'animate-pulse'} />
           <h1 className="text-xl font-serif italic font-bold">
-            {done ? 'AI Pipeline Complete' : 'Processing Your Report...'}
+            {done ? 'AI Pipeline Complete' : error ? 'Your report is saved' : 'Processing Your Report...'}
           </h1>
         </div>
         <div className="flex items-center gap-3">
           <p className="text-gray-500 text-xs flex-1">
             {done
               ? 'Your report has been fully processed by the AI pipeline.'
+              : error
+              ? 'Sorting it did not finish. See below.'
               : `Running 8-agent LangGraph pipeline for ticket ${ticketId?.slice(0, 8)}...`}
           </p>
-          {!done && (
+          {!done && !error && (
             <span className={`flex items-center gap-1 text-[10px] font-mono ${
               connectionStatus === 'connected' ? 'text-status-resolved' :
               connectionStatus === 'error' ? 'text-status-escalated' : 'text-status-progress'
@@ -186,7 +137,7 @@ export const ProcessingPage: React.FC = () => {
         aria-label="Pipeline processing status"
       >
         <div className="flex items-center gap-2 px-5 py-3 border-b border-panel-border bg-panel-bg">
-          <Activity size={14} className={`${!done ? 'text-brand-lime animate-pulse' : 'text-status-resolved'}`} />
+          <Activity size={14} className={`${done ? 'text-status-resolved' : error ? 'text-status-escalated' : 'text-brand-lime animate-pulse'}`} />
           <span className="font-mono text-[10px] uppercase tracking-widest text-gray-400">
             {done ? 'Pipeline Complete' : error ? 'Error' : 'Processing...'}
           </span>
@@ -227,9 +178,6 @@ export const ProcessingPage: React.FC = () => {
                 <div className="flex items-center gap-3 text-gray-400 py-2">
                   <Loader size={16} className="animate-spin text-brand-lime" />
                   <span className="text-xs font-mono">AI agents analyzing your report...</span>
-                  {parseErrors > 0 && (
-                    <span className="text-[10px] text-status-progress font-mono ml-auto">{parseErrors} parse warnings</span>
-                  )}
                 </div>
               )}
 
@@ -262,7 +210,9 @@ export const ProcessingPage: React.FC = () => {
             <span className="w-px h-4 bg-panel-border" />
             <span className="text-gray-400">
               Status: <span className="text-status-new font-semibold capitalize">
-                {result?.status ? String(result.status).replace('_', ' ') : 'Reported'}
+                {result?.status === 'reported'
+                  ? 'Reported, waiting for an officer'
+                  : String(result?.status ?? 'reported').replace('_', ' ')}
               </span>
             </span>
           </div>
@@ -280,6 +230,13 @@ export const ProcessingPage: React.FC = () => {
         <div className="bg-status-escalated/10 border border-status-escalated/30 rounded-lg p-5 text-center space-y-3">
           <AlertCircle size={24} className="text-status-escalated mx-auto" />
           <p className="text-sm text-status-escalated">{error}</p>
+          <button
+            onClick={tryAgain}
+            disabled={retrying}
+            className="bg-brand-lime text-background font-semibold px-5 py-2 rounded text-xs mr-2 disabled:opacity-50"
+          >
+            {retrying ? 'Restarting...' : 'Try again'}
+          </button>
           <button
             onClick={() => navigate(`/citizen/report/${ticketId}`)}
             className="bg-panel-card border border-panel-border text-gray-300 hover:text-foreground px-5 py-2 rounded text-xs"

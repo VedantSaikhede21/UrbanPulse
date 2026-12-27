@@ -11,17 +11,12 @@ import { apiFetch } from '../../lib/api';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import type { Ticket } from '../../lib/types';
 import type { Officer } from '../../lib/types';
+import { isOpenStatus, isResolvedStatus } from '../../lib/ticketStatus';
+import { TicketPanel } from '../dept/TicketPanel';
+import { StatusBadge } from '../dept/ui';
 
 
 
-const OPEN_STATUSES = ['reported', 'assigned', 'in_progress'];
-const RESOLVED_STATUSES = ['resolved', 'verified'];
-
-function statusBadgeValue(s: string): string {
-  if (s === 'reported') return 'new';
-  if (s === 'in_progress') return 'in progress';
-  return s;
-}
 
 function formatDate(dateStr: string): string {
   if (!dateStr) return 'N/A';
@@ -36,6 +31,7 @@ export const AdminDashboard: React.FC = () => {
   const [officers, setOfficers] = useState<Officer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const loadData = () => {
     setLoading(true);
@@ -63,8 +59,8 @@ export const AdminDashboard: React.FC = () => {
   useEffect(() => { loadData(); }, []);
 
   const totalTickets = tickets.length;
-  const openTickets = tickets.filter(t => OPEN_STATUSES.includes(t.status)).length;
-  const resolvedTickets = tickets.filter(t => RESOLVED_STATUSES.includes(t.status)).length;
+  const openTickets = tickets.filter(t => isOpenStatus(t.status)).length;
+  const resolvedTickets = tickets.filter(t => isResolvedStatus(t.status)).length;
   // Count field officers only. DepartmentDashboard filters the same way, so
   // the two dashboards can no longer report different headcounts for the same
   // roster pulled from /api/officers.
@@ -163,12 +159,17 @@ export const AdminDashboard: React.FC = () => {
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.3, delay: i * 0.05, ease: [0.16, 1, 0.3, 1] }}
-                        className="border-b border-panel-border/50 hover:bg-panel-bg/60 transition-colors"
+                        onClick={() => setOpenId(ticket.id)}
+                        className="border-b border-panel-border/50 hover:bg-panel-bg/60 transition-colors cursor-pointer"
                       >
-                        <td className="px-5 py-3 font-mono text-gray-400">#{ticket.id.slice(0, 8)}</td>
+                        <td className="px-5 py-3 font-mono">
+                          <button type="button" className="focus-ring text-brand-lime underline" onClick={() => setOpenId(ticket.id)}>
+                            #{ticket.id.slice(0, 8)}
+                          </button>
+                        </td>
                         <td className="px-5 py-3 text-foreground font-medium">{ticket.category}</td>
                         <td className="px-5 py-3">
-                          <Badge type="status" value={statusBadgeValue(ticket.status)} />
+                          <StatusBadge status={ticket.status} />
                         </td>
                         <td className="px-5 py-3">
                           <Badge type="priority" value={ticket.priority_score >= 3 ? 'high' : ticket.priority_score === 2 ? 'medium' : 'low'} />
@@ -189,6 +190,9 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </>
       )}
+      {tickets.filter(t => t.id === openId).map(t => (
+        <TicketPanel key={t.id} ticket={t} officers={officers} role="super_admin" onClose={() => setOpenId(null)} onChanged={loadData} />
+      ))}
     </div>
   );
 };

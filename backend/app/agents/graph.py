@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
@@ -7,6 +8,14 @@ import structlog
 from pydantic import BaseModel, Field
 from langgraph.graph import StateGraph, END
 from sqlalchemy import text, func
+
+from app.services.evidence import load_media
+from app.services.routing import CATEGORIES, get_routing_map
+from app.services import ward_health
+from app.services.sla import compute_expected_resolution
+
+# A hung call would otherwise hold a ticket in "processing" indefinitely.
+GEMINI_TIMEOUT_MS = 30_000
 
 # ────────────────────────────────────────────────────────
 #  Gemini client initialisation (lazy — works without key)
@@ -17,7 +26,10 @@ try:
     from app.config import settings
     GEMINI_MODEL = getattr(settings, "GEMINI_MODEL", None) or "gemini-flash-lite-latest"
     if settings.GEMINI_API_KEY:
-        _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        _gemini_client = genai.Client(
+            api_key=settings.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+        )
         GEMINI_AVAILABLE = True
     else:
         _gemini_client = None
@@ -72,16 +84,63 @@ def _record_gemini_success() -> None:
 def _parse_json_response(raw: str, fallback: dict) -> dict:
     try:
         cleaned = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else fallback
     except Exception:
         return fallback
+
+
+def _one_of(value: Any, allowed) -> Optional[str]:
+    """Match a model or client value against the allowed spellings."""
+    if not isinstance(value, str):
+        return None
+    wanted = value.strip().lower()
+    return next((a for a in allowed if a.lower() == wanted), None)
+
+
+# Used only when the resident picked no category and no model answered.
+# Hindi and Marathi appear in Devanagari and as typed in Latin letters.
+CATEGORY_KEYWORDS: Dict[str, tuple] = {
+    "Water Leak": (
+        "water", "leak", "pipe", "pipeline", "burst", "sewage", "drain",
+        "paani", "pani", "पानी", "पाणी", "गळती", "रिसाव", "पाइप", "नाली", "गटार",
+    ),
+    "Garbage & Sanitation": (
+        "garbage", "trash", "waste", "rubbish", "litter", "dustbin", "dump", "smell", "sanitation",
+        "kachra", "kachara", "kooda", "कचरा", "कूड़ा", "घाण", "गंदगी", "दुर्गंध",
+    ),
+    "Streetlight & Electrical": (
+        "streetlight", "street light", "light", "lamp", "electric", "electricity", "wire", "transformer",
+        "bijli", "batti", "बिजली", "बत्ती", "वीज", "दिवा", "दिवे", "तार",
+    ),
+    "Roads & Potholes": (
+        "pothole", "road", "tar", "asphalt", "footpath", "pavement", "speed breaker",
+        "gaddha", "khadda", "sadak", "rasta", "गड्ढा", "गड्ढे", "खड्डा", "खड्डे", "सड़क", "रस्ता",
+    ),
+    "Signage & Hazards": (
+        "sign", "signboard", "signal", "hazard", "manhole", "fallen tree", "barricade",
+        "साइनबोर्ड", "संकेत", "फलक", "मैनहोल", "पेड़", "झाड",
+    ),
+}
+UNMATCHED_CATEGORY = "Signage & Hazards"
+
+
+def _keyword_category(description: str) -> Optional[str]:
+    """Return the category whose words appear most in the description."""
+    words = " " + " ".join(re.split(r"[\s.,;:!?()\"'।/-]+", description.lower())) + " "
+
+    def hits(keywords) -> int:
+        # English plurals count; a word inside a longer word does not.
+        return sum(1 for k in keywords if f" {k} " in words or f" {k}s " in words)
+
+    best = max(CATEGORY_KEYWORDS, key=lambda c: hits(CATEGORY_KEYWORDS[c]))
+    return best if hits(CATEGORY_KEYWORDS[best]) else None
 
 
 def _ask_gemini(prompt: str, fallback: str) -> str:
     """Call Gemini 2.5 Flash and return text, or return fallback on any error."""
     if not GEMINI_AVAILABLE or _gemini_client is None:
         return fallback
-    import time
     started = time.monotonic()
     try:
         resp = _gemini_client.models.generate_content(
@@ -128,18 +187,21 @@ def _ask_gemini(prompt: str, fallback: str) -> str:
 
 
 def _ask_gemini_with_images(prompt: str, image_urls: List[str], fallback: str) -> str:
-    """Multimodal Gemini call with one or more image URLs."""
+    """Multimodal Gemini call with one or more stored images.
+
+    Returns the fallback unless every image named can be read: an answer about
+    a photo the model never saw is worse than no answer.
+    """
     if not GEMINI_AVAILABLE or _gemini_client is None or types is None:
         return fallback
-    import time
+    media = [load_media(url) for url in image_urls if url]
+    if not media or any(m is None or not m[1].startswith("image/") for m in media):
+        return fallback
     started = time.monotonic()
+    n_images = len(media)
     try:
         parts: List[Any] = [types.Part.from_text(text=prompt)]
-        n_images = 0
-        for url in image_urls:
-            if url:
-                parts.append(types.Part.from_uri(file_uri=url, mime_type="image/jpeg"))
-                n_images += 1
+        parts += [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in media]
         resp = _gemini_client.models.generate_content(
             model=GEMINI_MODEL,
             contents=[types.Content(role="user", parts=parts)],
@@ -181,12 +243,14 @@ def _ask_gemini_with_audio(prompt: str, audio_url: str, fallback: str) -> str:
     """Multimodal Gemini call with an audio note — transcribes + translates in one call."""
     if not GEMINI_AVAILABLE or _gemini_client is None or types is None or not audio_url:
         return fallback
-    import time
+    media = load_media(audio_url)
+    if media is None:
+        return fallback
     started = time.monotonic()
     try:
         parts: List[Any] = [
             types.Part.from_text(text=prompt),
-            types.Part.from_uri(file_uri=audio_url, mime_type="audio/webm"),
+            types.Part.from_bytes(data=media[0], mime_type=media[1]),
         ]
         resp = _gemini_client.models.generate_content(
             model=GEMINI_MODEL,
@@ -230,15 +294,7 @@ def _get_db_session():
     return SessionLocal()
 
 
-CATEGORY_TO_DEPT = {
-    "Roads & Potholes": "Roads",
-    "Water Leak": "Water",
-    "Garbage & Sanitation": "Sanitation",
-    "Streetlight & Electrical": "Electrical",
-    "Signage & Hazards": "Roads",
-}
-
-SEVERITY_UHS_PENALTY = {"low": 1.0, "medium": 2.0, "high": 3.5}
+SEVERITIES = ("low", "medium", "high")
 
 
 # ────────────────────────────────────────────────────────
@@ -266,6 +322,10 @@ class TicketState(BaseModel):
     assigned_department: Optional[str] = None
     assigned_department_id: Optional[str] = None
     assigned_officer_id: Optional[str] = None
+    created_at: Optional[datetime] = None
+    # The deadline the ticket already has, and the category it was set for.
+    expected_resolution_at: Optional[datetime] = None
+    original_category: Optional[str] = None
 
     # Operational attributes
     status: str = "reported"
@@ -306,8 +366,8 @@ def cx_agent(state: TicketState) -> Dict[str, Any]:
 A citizen submitted this complaint text: "{text}"
 Summarise the issue in one clear English sentence, suitable for municipal records.
 Return ONLY the summary sentence.""",
-        fallback="Citizen complaint received and parsed for further triage.",
-    )
+        fallback="",
+    ) or "AI was not available. The report is kept exactly as written."
 
     logs = state.trace_logs + [{
         "agent": "CX Agent",
@@ -328,36 +388,46 @@ def vision_agent(state: TicketState) -> Dict[str, Any]:
 Analyse the attached photo (if provided) and this complaint description: "{text}"
 
 Respond with ONLY valid JSON matching this schema:
-{{"category": "<one of: Roads & Potholes | Water Leak | Garbage & Sanitation | Streetlight & Electrical | Signage & Hazards>", "severity": "<one of: low | medium | high>", "reasoning": "<one sentence explaining what you see>"}}"""
+{{"category": "<one of: {' | '.join(CATEGORIES)}>", "severity": "<one of: low | medium | high>", "reasoning": "<one sentence explaining what you see>"}}"""
 
-    if image_url:
-        raw = _ask_gemini_with_images(
-            prompt,
-            [image_url],
-            fallback='{"category": "Roads & Potholes", "severity": "medium", "reasoning": "Image analysis unavailable — classified from description."}',
-        )
+    raw = _ask_gemini_with_images(prompt, [image_url], fallback="") if image_url else ""
+    source = "photo and description"
+    if not raw:
+        raw = _ask_gemini(prompt + "\n(No image attached — classify from description only.)", fallback="")
+        source = "description only"
+
+    parsed = _parse_json_response(raw, {})
+    category = _one_of(parsed.get("category"), CATEGORIES)
+    severity = _one_of(parsed.get("severity"), SEVERITIES)
+
+    own_category = _one_of(state.category, CATEGORIES)
+    own_severity = _one_of(state.severity, SEVERITIES)
+    if category:
+        action = f"Classified from {source}"
+        reasoning = str(parsed.get("reasoning") or f"AI classified this as {category}.")
     else:
-        raw = _ask_gemini(
-            prompt + "\n(No image attached — classify from description only.)",
-            fallback='{"category": "Roads & Potholes", "severity": "medium", "reasoning": "No image provided — classified from text description."}',
-        )
-
-    parsed = _parse_json_response(raw, {
-        "category": "Roads & Potholes",
-        "severity": "medium",
-        "reasoning": raw,
-    })
+        action = "Keeping the reported category (no AI answer)"
+        why = "AI gave an answer that could not be used." if raw else "AI was not available."
+        if own_category:
+            category = own_category
+            reasoning = f"{why} Kept the category you chose: {category}."
+        else:
+            matched = _keyword_category(text)
+            category = matched or UNMATCHED_CATEGORY
+            action = "Sorting by keywords (no AI answer)"
+            reasoning = (
+                f"{why} Filed under {category} from words in the description."
+                if matched else
+                f"{why} No keyword matched, so it is filed under {category} for staff to check."
+            )
+    severity = severity or own_severity or "medium"
 
     logs = state.trace_logs + [{
         "agent": "Vision Agent",
-        "action": "Classifying category and severity from photo",
-        "reasoning": parsed.get("reasoning", raw),
+        "action": action,
+        "reasoning": reasoning,
     }]
-    return {
-        "category": parsed.get("category", "Roads & Potholes"),
-        "severity": parsed.get("severity", "medium"),
-        "trace_logs": logs,
-    }
+    return {"category": category, "severity": severity, "trace_logs": logs}
 
 
 def trust_fraud_agent(state: TicketState) -> Dict[str, Any]:
@@ -420,6 +490,11 @@ def deduplication_agent(state: TicketState) -> Dict[str, Any]:
                     WHERE category = :category
                       AND status NOT IN ('verified', 'resolved')
                       AND id != :current_id
+                      AND duplicate_of_id IS NULL
+                      AND is_duplicate IS NOT TRUE
+                      AND is_spam IS NOT TRUE
+                      AND created_at <= COALESCE(
+                          (SELECT created_at FROM tickets WHERE id = :current_id), now())
                       AND ST_DWithin(
                           location_geom,
                           ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
@@ -474,18 +549,24 @@ def priority_agent(state: TicketState) -> Dict[str, Any]:
     if state.latitude and state.longitude:
         loc_context = f" Location: ({state.latitude}, {state.longitude}). Consider proximity to schools, hospitals, and main roads."
 
-    reasoning = _ask_gemini(
+    answer = _ask_gemini(
         f"""You are the Priority Agent for a municipal AI system.
 A "{state.category}" complaint with severity "{severity}" has been filed.{loc_context}
 {"This is a duplicate report — community impact is elevated." if state.is_duplicate else ""}
 Assign a priority level (1=Low, 2=Medium, 3=High) and explain why in one sentence.
 Return ONLY JSON: {{"score": <int>, "reason": "<string>"}}""",
-        fallback=f'{{"score": {score}, "reason": "Priority assigned based on severity ({severity}) and community impact."}}',
+        fallback="",
     )
 
-    parsed = _parse_json_response(reasoning, {"score": score, "reason": reasoning})
-    score = int(parsed.get("score", score))
-    reason = parsed.get("reason", reasoning)
+    parsed = _parse_json_response(answer, {})
+    model_score = parsed.get("score")
+    if type(model_score) is int and 1 <= model_score <= 3:
+        score = model_score
+        reason = str(parsed.get("reason") or f"AI set priority {score}.")
+    else:
+        why = "AI gave an answer that could not be used." if answer else "AI was not available."
+        boost = " and raised because others reported it too" if state.is_duplicate else ""
+        reason = f"{why} Priority {score} set from {severity} severity{boost}."
 
     logs = state.trace_logs + [{
         "agent": "Priority Agent",
@@ -496,7 +577,7 @@ Return ONLY JSON: {{"score": <int>, "reason": "<string>"}}""",
 
 
 def routing_agent(state: TicketState) -> Dict[str, Any]:
-    dept_name = CATEGORY_TO_DEPT.get(state.category or "", "Roads")
+    dept_name = "Roads"
     officer_id = None
     department_id: Optional[str] = None
 
@@ -504,10 +585,7 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     try:
         from app.db.models import Department, Officer, Ticket
 
-        # Resolve dept_name (string from CATEGORY_TO_DEPT) to a Department FK.
-        # The string-to-FK bridge is the only place this mapping is hard-coded;
-        # once every category lives as its own routing rule, this lookup goes
-        # away entirely.
+        dept_name = get_routing_map(db).get(state.category or "", dept_name)
         dept_row = (
             db.query(Department)
             .filter(Department.name == dept_name, Department.is_active.is_(True))
@@ -517,7 +595,11 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
             department_id = str(dept_row.id)
             officers = (
                 db.query(Officer)
-                .filter(Officer.department_id == dept_row.id, Officer.is_active.is_(True))
+                .filter(
+                    Officer.department_id == dept_row.id,
+                    Officer.is_active.is_(True),
+                    Officer.role == "officer",
+                )
                 .all()
             )
             if officers:
@@ -540,7 +622,10 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     finally:
         db.close()
 
-    officer_note = f" Officer {officer_id[:8]}… assigned." if officer_id else ""
+    officer_note = (
+        f" Officer {officer_id[:8]}… assigned."
+        if officer_id else " No field officer is free to take it yet."
+    )
     reasoning = (
         f"Complaint routed to {dept_name} department based on '{state.category}' classification.{officer_note}"
     )
@@ -553,7 +638,7 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "assigned_department": dept_name,
         "assigned_department_id": department_id,
-        "status": "assigned",
+        "status": "assigned" if officer_id else "reported",
         "trace_logs": logs,
     }
     if officer_id:
@@ -562,48 +647,58 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
 
 
 def escalation_agent(state: TicketState) -> Dict[str, Any]:
-    sla_hours = {1: 72, 2: 24, 3: 6}.get(state.priority_score, 24)
+    """Settle the deadline. A change of category changes the promise."""
+    now = datetime.now(timezone.utc)
+    created = state.created_at or now
+    deadline = state.expected_resolution_at
+    if deadline is None or state.category != state.original_category:
+        db = _get_db_session()
+        try:
+            deadline = compute_expected_resolution(state.category or "", created, db)
+        finally:
+            db.close()
+    hours = round((deadline - created).total_seconds() / 3600, 1)
 
     logs = state.trace_logs + [{
         "agent": "Escalation Agent",
-        "action": "Starting SLA countdown timer",
+        "action": "Setting the deadline",
         "reasoning": (
-            f"Priority Level {state.priority_score}: SLA window set to {sla_hours} hours. "
-            "Escalation alert triggers if unresolved."
+            f"Due {hours:g} hours after it was reported. "
+            "It is escalated automatically if still open then."
         ),
     }]
-    return {"trace_logs": logs}
+    return {"expected_resolution_at": deadline, "trace_logs": logs}
 
 
 def verification_agent(state: TicketState) -> Dict[str, Any]:
+    """Compare before and after photos. Only a real AI answer can verify."""
     prompt = f"""You are the Verification Agent for a municipal AI system.
-Compare the BEFORE photo (original report) with the AFTER photo (officer closure) for a "{state.category}" ticket.
+The first photo is BEFORE (original report), the second AFTER (officer closure), for a "{state.category}" ticket.
 
-Determine if the issue appears resolved. Respond with ONLY valid JSON:
+Determine if the issue appears resolved. Verify only if both photos clearly show the same place and the problem is gone.
+Respond with ONLY valid JSON:
 {{"status": "<verified | needs_review>", "reasoning": "<one sentence>"}}"""
 
-    image_urls = []
-    if state.original_media_url:
-        image_urls.append(state.original_media_url)
-    if state.closure_media_url:
-        image_urls.append(state.closure_media_url)
-
-    if len(image_urls) >= 2:
-        raw = _ask_gemini_with_images(
-            prompt,
-            image_urls,
-            fallback='{"status": "verified", "reasoning": "Before/after photos show visible repair completion."}',
-        )
+    verdict = None
+    if not state.original_media_url:
+        reasoning = "There is no photo from the original report to compare with."
+    elif not state.closure_media_url:
+        reasoning = "There is no photo of the finished repair."
     else:
-        raw = _ask_gemini(
-            prompt + "\n(Images unavailable — verify based on officer submission.)",
-            fallback='{"status": "verified", "reasoning": "Closure evidence submitted by field officer."}',
+        raw = _ask_gemini_with_images(
+            prompt, [state.original_media_url, state.closure_media_url], fallback=""
         )
-
-    parsed = _parse_json_response(raw, {"status": "verified", "reasoning": raw})
-    v_status = parsed.get("status", "verified")
-    reasoning = parsed.get("reasoning", raw)
-    new_status = "verified" if v_status == "verified" else "needs_review"
+        parsed = _parse_json_response(raw, {})
+        verdict = _one_of(parsed.get("status"), ("verified", "needs_review"))
+        if verdict:
+            reasoning = str(parsed.get("reasoning") or "AI compared the two photos.")
+        elif raw:
+            reasoning = "AI gave an answer that could not be used."
+        else:
+            reasoning = "AI could not compare the photos."
+    if verdict is None:
+        verdict = "needs_review"
+        reasoning += " A supervisor needs to check this repair."
 
     logs = state.trace_logs + [{
         "agent": "Verification Agent",
@@ -611,87 +706,63 @@ Determine if the issue appears resolved. Respond with ONLY valid JSON:
         "reasoning": reasoning,
     }]
     return {
-        "verification_status": v_status,
+        "verification_status": verdict,
         "verification_reason": reasoning,
-        "status": new_status,
+        "status": verdict,
         "trace_logs": logs,
     }
 
 
-def analytics_agent(state: TicketState, mode: str = "triage") -> Dict[str, Any]:
-    """Update ward UHS score. mode='triage' penalises new incidents; mode='resolve' rewards fixes."""
-    delta = 0.0
-    ward_name = "Unknown ward"
-    reasoning = "Ward UHS unchanged — location not mapped to a ward."
-
-    if state.latitude is not None and state.longitude is not None:
+def analytics_agent(state: TicketState) -> Dict[str, Any]:
+    """Say where the report counts. The ward score itself is computed when read."""
+    if state.is_spam:
+        reasoning = "Left out of the ward health score while it is held as possible spam."
+    else:
         db = _get_db_session()
         try:
-            row = db.execute(
-                text("""
-                    SELECT id, name, uhs_score FROM wards
-                    WHERE ST_Contains(
-                        boundary::geometry,
-                        ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)
-                    )
-                    LIMIT 1
-                """),
-                {"lng": state.longitude, "lat": state.latitude},
-            ).fetchone()
-
-            if row:
-                ward_id, ward_name, current_uhs = row[0], row[1], float(row[2])
-                if mode == "resolve":
-                    delta = 2.0 if state.verification_status == "verified" else 0.5
-                else:
-                    delta = -SEVERITY_UHS_PENALTY.get(state.severity or "medium", 2.0)
-
-                new_uhs = max(0.0, min(100.0, current_uhs + delta))
-                db.execute(
-                    text("UPDATE wards SET uhs_score = :score WHERE id = :id"),
-                    {"score": new_uhs, "id": ward_id},
-                )
-                db.commit()
-                reasoning = (
-                    f"{ward_name}: UHS {current_uhs:.1f} → {new_uhs:.1f} "
-                    f"({'+' if delta >= 0 else ''}{delta:.1f} from {mode})."
-                )
+            name = ward_health.ward_name(db, state.latitude, state.longitude)
+            reasoning = (
+                f"Counted in the {name} health score, which is worked out from all reports there."
+                if name else "Not counted in a health score: the location is outside the mapped areas."
+            )
         except Exception as e:
-            logger.warning("analytics_uhs_update_failed", error=str(e))
+            logger.warning("analytics_ward_lookup_failed", error=str(e))
             db.rollback()
-            reasoning = f"UHS recalculation skipped: {e}"
+            reasoning = "The area could not be looked up this time."
         finally:
             db.close()
 
     logs = state.trace_logs + [{
         "agent": "Analytics Agent",
-        "action": "Updating Ward Urban Health Score",
+        "action": "Adding the report to its area",
         "reasoning": reasoning,
     }]
     return {"trace_logs": logs}
 
 
-def _analytics_triage(state: TicketState) -> Dict[str, Any]:
-    return analytics_agent(state, mode="triage")
-
-
-def _analytics_resolve(state: TicketState) -> Dict[str, Any]:
-    return analytics_agent(state, mode="resolve")
-
-
 # ────────────────────────────────────────────────────────
 #  Build triage and verification graphs
 # ────────────────────────────────────────────────────────
+def _timed(node):
+    """Stamp the node's trace entry with how long the node took."""
+    def run(state: TicketState) -> Dict[str, Any]:
+        started = time.monotonic()
+        result = node(state)
+        if result.get("trace_logs"):
+            result["trace_logs"][-1]["latency_ms"] = int((time.monotonic() - started) * 1000)
+        return result
+    return run
+
 def _build_triage_graph():
     g = StateGraph(TicketState)
-    g.add_node("cx_agent", cx_agent)
-    g.add_node("vision_agent", vision_agent)
-    g.add_node("trust_fraud_agent", trust_fraud_agent)
-    g.add_node("deduplication_agent", deduplication_agent)
-    g.add_node("priority_agent", priority_agent)
-    g.add_node("routing_agent", routing_agent)
-    g.add_node("escalation_agent", escalation_agent)
-    g.add_node("analytics_agent", _analytics_triage)
+    g.add_node("cx_agent", _timed(cx_agent))
+    g.add_node("vision_agent", _timed(vision_agent))
+    g.add_node("trust_fraud_agent", _timed(trust_fraud_agent))
+    g.add_node("deduplication_agent", _timed(deduplication_agent))
+    g.add_node("priority_agent", _timed(priority_agent))
+    g.add_node("routing_agent", _timed(routing_agent))
+    g.add_node("escalation_agent", _timed(escalation_agent))
+    g.add_node("analytics_agent", _timed(analytics_agent))
 
     g.set_entry_point("cx_agent")
     g.add_edge("cx_agent", "vision_agent")
@@ -707,8 +778,8 @@ def _build_triage_graph():
 
 def _build_verification_graph():
     g = StateGraph(TicketState)
-    g.add_node("verification_agent", verification_agent)
-    g.add_node("analytics_agent", _analytics_resolve)
+    g.add_node("verification_agent", _timed(verification_agent))
+    g.add_node("analytics_agent", _timed(analytics_agent))
 
     g.set_entry_point("verification_agent")
     g.add_edge("verification_agent", "analytics_agent")

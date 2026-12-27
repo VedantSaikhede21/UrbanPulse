@@ -30,14 +30,12 @@ class TestValidateSignature:
         }
         url = "https://example.com/api/whatsapp/webhook"
 
-        # Compute the expected signature
-        from urllib.parse import urlencode
+        # Twilio's scheme: URL, then each name and value in name order.
         import hmac
         import hashlib
         import base64
 
-        sorted_params = sorted(form_data.items())
-        data_string = url + urlencode(sorted_params)
+        data_string = url + "".join(k + v for k, v in sorted(form_data.items()))
         expected_sig = base64.b64encode(
             hmac.new(
                 service.auth_token.encode("utf-8"),
@@ -52,6 +50,29 @@ class TestValidateSignature:
         request.url = url
 
         assert service.validate_signature(request, url, form_data) is True
+
+    def test_matches_twilios_published_example(self):
+        """The vector from Twilio's own helper library, also behind a proxy."""
+        service = TwilioService()
+        service.auth_token = "12345"
+        form_data = {
+            "CallSid": "CA1234567890ABCDE", "Caller": "+14158675309", "Digits": "1234",
+            "From": "+14158675309", "To": "+18005551212",
+        }
+        url = "https://mycompany.com/myapp.php?foo=1&bar=2"
+        signature = "RSOYDt4T1cUTdK1PDd93/VVr8B8="
+
+        request = MagicMock(spec=Request)
+        request.headers = Headers({"x-twilio-signature": signature})
+        assert service.validate_signature(request, url, form_data) is True
+
+        request.headers = Headers({
+            "x-twilio-signature": signature,
+            "x-forwarded-proto": "https",
+            "x-forwarded-host": "mycompany.com",
+        })
+        internal = "http://10.0.0.5:8000/myapp.php?foo=1&bar=2"
+        assert service.validate_signature(request, internal, form_data) is True
 
     def test_tampered_form_param_fails(self):
         """A tampered form parameter should fail validation."""

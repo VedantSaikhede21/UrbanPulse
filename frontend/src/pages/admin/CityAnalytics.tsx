@@ -1,33 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity, AlertTriangle, FileText, TrendingUp, MapPin,
+  Activity, AlertTriangle, FileText, TrendingUp,
   CheckCircle2, Clock, BarChart2, RotateCcw,
 } from 'lucide-react';
 import { SkeletonCard } from '../../components/ui/Skeleton';
-import { Badge } from '../../components/ui/Badge';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { apiFetch } from '../../lib/api';
+import { WardLeaderboard } from '../../components/map/WardLeaderboard';
 import type { Ticket } from '../../lib/types';
-import { statusLabel } from '../../lib/ticketStatus';
+import { isOpenStatus, isResolvedStatus, statusLabel } from '../../lib/ticketStatus';
 
 
 interface CityPulseData {
-  wards: { name: string; uhs_score: number }[];
+  wards: { name: string; uhs_score: number | null }[];
   critical_wards: number;
   trending_categories: { category: string; count: number }[];
   pulse_alerts: string[];
 }
 
-function uhsColor(score: number): string {
-  if (score >= 80) return 'bg-status-resolved';
-  if (score >= 60) return 'bg-status-progress';
-  return 'bg-status-escalated';
-}
-
-const OPEN_STATUSES = ['reported', 'assigned', 'in_progress'];
-const RESOLVED_STATUSES = ['resolved', 'verified'];
 export const CityAnalytics: React.FC = () => {
   useDocumentTitle('City Analytics');
   const breadcrumbs = useBreadcrumbs();
@@ -64,8 +56,8 @@ export const CityAnalytics: React.FC = () => {
   }, []);
 
   const totalTickets = tickets.length;
-  const openTickets = tickets.filter(t => OPEN_STATUSES.includes(t.status)).length;
-  const resolvedTickets = tickets.filter(t => RESOLVED_STATUSES.includes(t.status)).length;
+  const openTickets = tickets.filter(t => isOpenStatus(t.status)).length;
+  const resolvedTickets = tickets.filter(t => isResolvedStatus(t.status)).length;
 
   const statusCounts: Record<string, number> = {};
   tickets.forEach(t => { statusCounts[t.status] = (statusCounts[t.status] || 0) + 1; });
@@ -104,7 +96,7 @@ export const CityAnalytics: React.FC = () => {
       <div className="border-b border-border-default pb-6">
         <h1 className="text-2xl font-serif italic font-bold">City Analytics Dashboard</h1>
         <p className="text-text-tertiary text-xs mt-1">
-          City-wide performance metrics, ward UHS leaderboard, and auto-generated City Pulse digests.
+          City-wide ticket counts over all time, ward health scores (best first) and City Pulse alerts.
         </p>
       </div>
 
@@ -233,42 +225,18 @@ export const CityAnalytics: React.FC = () => {
 
           {/* Ward UHS Leaderboard */}
           {pulse && (
-            <div className="bg-surface-card border border-border-default rounded-lg p-5 space-y-4">
-              <h2 className="text-sm font-semibold flex items-center gap-2">
-                <MapPin size={16} className="text-brand-lime" />
-                Ward UHS Leaderboard
-              </h2>
-              <div className="space-y-3">
-                {pulse.wards.map((ward, i) => (
-                  <div key={ward.name} className="flex items-center gap-4">
-                    <span className="text-xs font-mono text-text-tertiary w-6 shrink-0">#{i + 1}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="text-foreground truncate">{ward.name}</span>
-                        <span className="font-mono font-bold ml-2">{ward.uhs_score.toFixed(1)}</span>
-                      </div>
-                      <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-700 ${uhsColor(ward.uhs_score)}`}
-                          style={{ width: `${ward.uhs_score}%` }}
-                        />
-                      </div>
-                    </div>
-                    <Badge type="priority" value={ward.uhs_score >= 80 ? 'low' : ward.uhs_score >= 60 ? 'medium' : 'high'} />
-                  </div>
-                ))}
-              </div>
-            </div>
+            <WardLeaderboard wards={pulse.wards} />
           )}
 
           {/* Trending + Alerts */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {pulse && pulse.trending_categories.length > 0 && (
+            {pulse && (
               <div className="bg-surface-card border border-border-default rounded-lg p-5 space-y-3">
                 <div className="flex items-center gap-2">
                   <TrendingUp size={16} className="text-brand-lime" />
                   <h2 className="text-sm font-semibold">Trending Issues</h2>
                 </div>
+                {pulse.trending_categories.length === 0 && <p className="text-xs text-text-tertiary">No open tickets to rank.</p>}
                 <div className="flex flex-wrap gap-2">
                   {pulse.trending_categories.map(c => (
                     <div key={c.category} className="bg-surface-raised border border-border-default rounded px-3 py-1.5 text-xs flex items-center gap-2">
@@ -280,12 +248,13 @@ export const CityAnalytics: React.FC = () => {
               </div>
             )}
 
-            {pulse && pulse.pulse_alerts.length > 0 && (
+            {pulse && (
               <div className="bg-surface-card border border-border-default rounded-lg p-5 space-y-3">
                 <div className="flex items-center gap-2">
                   <Activity size={16} className="text-status-progress" />
                   <h2 className="text-sm font-semibold">Pulse Alerts</h2>
                 </div>
+                {pulse.pulse_alerts.length === 0 && <p className="text-xs text-text-tertiary">No alerts right now.</p>}
                 <div className="space-y-2">
                   {pulse.pulse_alerts.map((alert, i) => (
                     <div key={i} className="bg-status-progress/10 border border-status-progress/30 text-status-progress text-xs px-3 py-2 rounded flex items-start gap-2">

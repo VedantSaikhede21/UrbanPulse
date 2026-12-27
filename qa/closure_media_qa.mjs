@@ -3,6 +3,11 @@
  * attach evidence to somebody else's ticket. */
 import fs from 'node:fs';
 
+const PASSWORD = process.env.QA_DEMO_PASSWORD;
+if (!PASSWORD) {
+  console.error('Set QA_DEMO_PASSWORD before running this script.');
+  process.exit(2);
+}
 const BACKEND = process.env.BACKEND_URL || 'http://localhost';
 const TID = process.env.TICKET_ID || 'b07bceb9-a325-4a81-a46e-41a528073319';
 const PHOTO = process.env.PHOTO || 'demo-assets/road-repair-after.webp';
@@ -21,7 +26,7 @@ const token = async (email) => {
   const r = await fetch(`${env.SUPABASE_URL}/auth/v1/token?grant_type=password`, {
     method: 'POST',
     headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: 'UrbanPulse@2026' }),
+    body: JSON.stringify({ email, password: PASSWORD }),
   });
   return (await r.json()).access_token;
 };

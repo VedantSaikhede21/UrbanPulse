@@ -1,27 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
-import { AlertTriangle, MapPin, Activity, Flame, Plus, RefreshCw, Inbox, TrendingUp, FileText } from 'lucide-react';
+import { MapContainer } from 'react-leaflet';
+import { AlertTriangle, Activity, Flame, Plus, RefreshCw, Inbox, TrendingUp, FileText, Phone } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
-import { avgUhs } from '../../lib/uhs';
-import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapTiles';
+import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
-import type { Ward, CityPulse } from '../../lib/types';
-import { mapStatusLabel, statusMapColor, statusMapRadius } from '../../lib/ticketStatus';
+import { BaseMap } from '../../components/map/BaseMap';
+import { ClusteredMarkers, type MapItem } from '../../components/map/ClusteredMarkers';
+import type { CityPulse } from '../../lib/types';
+import { isOpenStatus, isResolvedStatus, mapStatusLabel, statusMapColor, statusMapRadius } from '../../lib/ticketStatus';
 import { CITY_CENTER, CITY_NAME, CITY_TICKETS_NEAR_URL } from '../../lib/city';
 
-/**
- * Leaflet renders into raw SVG, so these mirror the DESIGN.md semantic palette
- * exactly: new=blue, in progress=amber, resolved=emerald, verified=purple.
- * An earlier version used off-system hexes where `resolved` and `verified` were
- * both green, making the two states indistinguishable on the map.
- */
-
-
-/** Rendering more than this freezes the tab; the API is rate limited anyway. */
+/** Drawing more than this makes the map sluggish. */
 const MAX_MARKERS = 500;
+const HEAT_WEIGHT: Record<string, number> = { low: 0.4, medium: 0.6, high: 1 };
 
 interface PublicTicket {
   id: string;
@@ -32,12 +27,6 @@ interface PublicTicket {
   latitude: number;
   longitude: number;
   created_at?: string | null;
-}
-
-function uhsTone(score: number) {
-  if (score >= 80) return 'text-status-resolved';
-  if (score >= 60) return 'text-status-progress';
-  return 'text-status-escalated';
 }
 
 function relativeTime(iso?: string | null): string {
@@ -56,55 +45,50 @@ export const PublicMap: React.FC = () => {
   useDocumentTitle('City Incident Map');
   // Signed-in visitors get a shortcut to their own reports, but the map itself
   // always renders the whole city.
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const [tickets, setTickets] = useState<PublicTicket[]>([]);
-  const [wards, setWards] = useState<Ward[]>([]);
-  const [pulse, setPulse] = useState<CityPulse | null>(null);
+  const [wards, setWards] = useState<WardHealthRow[]>([]);
+  const [pulse, setPulse] = useState<(CityPulse & { score_explanation?: string }) | null>(null);
+  const [summary, setSummary] = useState<{ open: number; fixed: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   // Ticks every 30s so the freshness label does not silently go stale.
   const [, setTick] = useState(0);
 
+  // A refresh keeps what is already on screen, so the map does not blink or
+  // lose its zoom.
   const loadData = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
-      // Always the public city feed. This page is titled "City Incident Map" and
-      // promises "every reported issue across {CITY_NAME}" — it previously
-      // switched to the authenticated /api/tickets endpoint when a session
-      // existed, so a signed-in visitor silently saw only their OWN tickets
-      // (and the map re-centred on wherever those happened to be).
-      const [wardsRes, pulseRes, ticketsRes] = await Promise.all([
+      // Always the public city feed, also for signed-in visitors.
+      const responses = await Promise.all([
         apiFetch('/api/analytics/wards'),
         apiFetch('/api/analytics/city-pulse'),
+        apiFetch('/api/analytics/summary'),
         apiFetch(CITY_TICKETS_NEAR_URL),
       ]);
+      if (responses.some(r => !r.ok)) throw new Error('feed');
+      const [wardsData, pulseData, summaryData, ticketsData] = await Promise.all(responses.map(r => r.json()));
 
-      if (!wardsRes.ok || !pulseRes.ok) throw new Error('aggregate');
-      if (!ticketsRes.ok) throw new Error('tickets');
-
-      const [wardsData, pulseData, ticketsData] = await Promise.all([
-        wardsRes.json(),
-        pulseRes.json(),
-        ticketsRes.json(),
-      ]);
-
-      setWards(Array.isArray(wardsData) ? wardsData : []);
-      setPulse(pulseData ?? null);
+      setWards(wardsData);
+      setPulse(pulseData);
+      setSummary(summaryData);
       setTickets(
-        Array.isArray(ticketsData)
-          ? ticketsData
-              .filter((t: PublicTicket) => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
-              .slice(0, MAX_MARKERS)
-          : []
+        (ticketsData as PublicTicket[])
+          .filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
+          .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+          .slice(0, MAX_MARKERS)
       );
       setUpdatedAt(new Date().toISOString());
-      setLoading(false);
+      setError(null);
     } catch {
       // Never surface a raw status code or a network string to a citizen.
-      setError("We couldn't reach the live city feed. Check your connection and try again.");
+      setError("We couldn't reach the live city feed. Check your connection; we will keep trying.");
+    } finally {
       setLoading(false);
     }
   }, []);
@@ -113,41 +97,63 @@ export const PublicMap: React.FC = () => {
     loadData();
   }, [loadData]);
 
+  useAutoRefresh(loadData, error ? 10000 : 60000);
+
   useEffect(() => {
     const id = setInterval(() => setTick(t => t + 1), 30000);
     return () => clearInterval(id);
   }, []);
 
-  const center = useMemo<[number, number]>(() => {
-    if (tickets.length === 0) return [CITY_CENTER.lat, CITY_CENTER.lng];
-    return [
-      tickets.reduce((s, t) => s + t.latitude, 0) / tickets.length,
-      tickets.reduce((s, t) => s + t.longitude, 0) / tickets.length,
-    ];
-  }, [tickets]);
+  const statusesPresent = useMemo(() => [...new Set(tickets.map(t => t.status))], [tickets]);
+  const categories = useMemo(() => [...new Set(tickets.map(t => t.category))].sort(), [tickets]);
 
-  const openCount = tickets.filter(t => !['resolved', 'verified'].includes(t.status)).length;
-  const resolvedCount = tickets.length - openCount;
-  const statusesPresent = useMemo(
-    () => [...new Set(tickets.map(t => t.status))],
-    [tickets]
+  const shown = useMemo(
+    () =>
+      tickets.filter(t =>
+        (statusFilter === 'all'
+          || (statusFilter === 'open' && isOpenStatus(t.status))
+          || (statusFilter === 'fixed' && isResolvedStatus(t.status))
+          || t.status === statusFilter)
+        && (categoryFilter === 'all' || t.category === categoryFilter)
+      ),
+    [tickets, statusFilter, categoryFilter]
   );
 
-  // Only *open* incidents should heat the map — a resolved high-priority ticket
-  // was still contributing 0.5 weight and made closed areas look critical.
+  const items: MapItem[] = useMemo(
+    () =>
+      shown.map(t => ({
+        id: t.id,
+        lat: t.latitude,
+        lng: t.longitude,
+        color: statusMapColor(t.status),
+        radius: statusMapRadius(t.status),
+        label: `${t.category}, ${mapStatusLabel(t.status)}`,
+        popup: (
+          <div className="space-y-1 text-xs">
+            <p className="font-bold">{t.category}</p>
+            {t.description && <p>{t.description.length > 110 ? `${t.description.slice(0, 110)}…` : t.description}</p>}
+            <p>Status: {mapStatusLabel(t.status)}</p>
+            <p>Severity: {t.severity}</p>
+            <p className="opacity-70">Reported {relativeTime(t.created_at)}</p>
+          </div>
+        ),
+      })),
+    [shown]
+  );
+
+  // Only open reports heat the map.
   const heatPoints: HeatPoint[] = useMemo(
     () =>
-      tickets
-        .filter(t => !['resolved', 'verified'].includes(t.status))
-        .map(t => ({
-          lat: t.latitude,
-          lng: t.longitude,
-          weight: 0.5 + Math.min(1, Math.max(0, (Number(t.severity === 'critical' ? 3 : 2)) / 3)) * 0.5,
-        })),
-    [tickets]
+      shown
+        .filter(t => isOpenStatus(t.status))
+        .map(t => ({ lat: t.latitude, lng: t.longitude, weight: HEAT_WEIGHT[t.severity] ?? 0.6 })),
+    [shown]
   );
 
-  if (error) {
+  const cityScore = avgUhs(wards);
+  const reportLink = role === 'citizen' ? '/citizen/report' : '/auth/citizen-login';
+
+  if (error && !updatedAt) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
         <div role="alert" className="flex flex-col items-center justify-center rounded-lg border border-border-default bg-surface-card py-20 text-center">
@@ -178,11 +184,11 @@ export const PublicMap: React.FC = () => {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold italic font-serif">City Incident Map</h1>
           <p className="mt-1 text-sm text-text-secondary">
-            Every reported issue across {CITY_NAME}, live. Tap a marker for details.
+            Reported issues across {CITY_NAME}, refreshed every minute. Select a marker for details.
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
-          {user && (
+          {user && role === 'citizen' && (
             <Link
               to="/citizen"
               className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-border-default bg-surface-card px-4 text-sm font-medium text-foreground transition-colors hover:border-brand-lime/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime"
@@ -192,7 +198,7 @@ export const PublicMap: React.FC = () => {
             </Link>
           )}
           <Link
-            to="/auth/citizen-login"
+            to={reportLink}
             className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-brand-lime px-5 text-sm font-semibold text-background transition-colors hover:bg-brand-lime-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             <Plus size={16} aria-hidden="true" />
@@ -207,32 +213,37 @@ export const PublicMap: React.FC = () => {
         </div>
       </div>
 
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-status-progress/30 bg-status-progress/10 px-4 py-3 text-sm text-status-progress">
+          <span>Could not refresh. Showing what was loaded {relativeTime(updatedAt)}.</span>
+          <button type="button" onClick={loadData} className="underline">Try again</button>
+        </div>
+      )}
+
       {/* Summary metrics */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-lg border border-border-default bg-surface-card p-4">
           <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">Open now</span>
-          <span className="mt-1 block text-3xl font-bold italic font-serif">{loading ? '—' : openCount}</span>
+          <span className={`mt-1 block text-3xl font-bold italic font-serif `}>{summary?.open ?? '—'}</span>
         </div>
         <div className="rounded-lg border border-border-default bg-surface-card p-4">
-          <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">Resolved</span>
-          <span className="mt-1 block text-3xl font-bold italic font-serif text-status-resolved">
-            {loading ? '—' : resolvedCount}
-          </span>
+          <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">Fixed</span>
+          <span className={`mt-1 block text-3xl font-bold italic font-serif text-status-resolved`}>{summary?.fixed ?? '—'}</span>
         </div>
         <div className="rounded-lg border border-border-default bg-surface-card p-4">
           <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">City health score</span>
-          <span className={`mt-1 block text-3xl font-bold italic font-serif ${uhsTone(avgUhs(wards))}`}>
-            {loading ? '—' : avgUhs(wards).toFixed(1)}
+          <span className={`mt-1 block text-3xl font-bold italic font-serif ${uhsBand(cityScore).text}`}>{cityScore === null ? '—' : cityScore.toFixed(1)}</span>
+          <span className="mt-0.5 block text-[10px] text-text-quaternary">
+            {cityScore === null ? 'Not enough reports yet' : 'Average of the areas · 0–100, higher is better'}
           </span>
-          <span className="mt-0.5 block text-[10px] text-text-quaternary">0–100 · lower means more strain</span>
         </div>
         <div className="rounded-lg border border-border-default bg-surface-card p-4">
-          <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">Wards monitored</span>
-          <span className="mt-1 block text-3xl font-bold italic font-serif">{loading ? '—' : wards.length}</span>
+          <span className="block text-[10px] font-mono uppercase tracking-wider text-text-tertiary">Areas covered</span>
+          <span className={`mt-1 block text-3xl font-bold italic font-serif `}>{updatedAt ? wards.length : '—'}</span>
         </div>
       </div>
 
-      {loading ? (
+      {!updatedAt ? (
         <div
           role="status"
           aria-busy="true"
@@ -248,16 +259,12 @@ export const PublicMap: React.FC = () => {
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-border-default bg-surface-raised">
             <Inbox size={24} className="text-text-tertiary" aria-hidden="true" />
           </div>
-          <h2 className="mb-1 text-base font-semibold">
-            {wards.length === 0 ? 'City data is still being set up' : 'No issues on the map right now'}
-          </h2>
+          <h2 className="mb-1 text-base font-semibold">No reports on the map yet</h2>
           <p className="mx-auto max-w-sm text-sm text-text-secondary">
-            {wards.length === 0
-              ? `Ward health data for ${CITY_NAME} is being collected. Please check back shortly.`
-              : 'Nothing is open in this area at the moment. If something is broken, report it and it will appear here.'}
+            If something is broken, report it and it will appear here.
           </p>
           <Link
-            to="/auth/citizen-login"
+            to={reportLink}
             className="mt-5 inline-flex h-11 items-center gap-2 rounded-lg bg-brand-lime px-5 text-sm font-semibold text-background transition-colors hover:bg-brand-lime-hover"
           >
             <Plus size={16} aria-hidden="true" />
@@ -268,9 +275,25 @@ export const PublicMap: React.FC = () => {
         <>
           {/* Controls + legend */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-border-default bg-surface-card px-4 py-3">
-            <span className="font-mono text-xs text-text-secondary">
-              {tickets.length} shown · <span className="text-status-progress">{openCount} open</span>
+            <span className="font-mono text-xs text-text-secondary" role="status">
+              {shown.length} of {tickets.length} shown
             </span>
+            <label className="flex items-center gap-1.5 text-[11px] text-text-secondary">
+              Status
+              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="h-8 rounded border border-border-default bg-surface-raised px-2 text-foreground">
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="fixed">Fixed</option>
+                {statusesPresent.map(v => <option key={v} value={v}>{mapStatusLabel(v)}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-text-secondary">
+              Category
+              <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="h-8 rounded border border-border-default bg-surface-raised px-2 text-foreground">
+                <option value="all">All</option>
+                {categories.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
             <button
               type="button"
               onClick={() => setShowHeatmap(v => !v)}
@@ -282,7 +305,7 @@ export const PublicMap: React.FC = () => {
               }`}
             >
               <Flame size={12} aria-hidden="true" />
-              {showHeatmap ? 'Density on' : 'Density off'}
+              {showHeatmap ? 'Heatmap on' : 'Heatmap off'}
             </button>
             <button
               type="button"
@@ -290,7 +313,7 @@ export const PublicMap: React.FC = () => {
               disabled={loading}
               className="inline-flex h-8 items-center gap-1.5 rounded border border-border-default px-2.5 font-mono text-[11px] text-text-tertiary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime disabled:opacity-50"
             >
-              <RefreshCw size={12} aria-hidden="true" />
+              <RefreshCw size={12} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
               Refresh
             </button>
 
@@ -306,6 +329,12 @@ export const PublicMap: React.FC = () => {
                   {mapStatusLabel(status)}
                 </li>
               ))}
+              {showHeatmap && (
+                <li className="flex items-center gap-1.5 text-[11px] text-text-secondary">
+                  <span className="h-2 w-10 rounded" style={{ background: 'linear-gradient(90deg,#1d4ed8,#22c55e,#facc15,#ef4444)' }} aria-hidden="true" />
+                  Heatmap: fewer to more open reports
+                </li>
+              )}
             </ul>
           </div>
 
@@ -315,78 +344,52 @@ export const PublicMap: React.FC = () => {
             aria-label={`Incident map of ${CITY_NAME}`}
             className="h-[320px] w-full overflow-hidden rounded-lg border border-border-default md:h-[440px] lg:h-[560px]"
           >
-            <MapContainer
-              center={center}
-              zoom={12}
-              className={`h-full w-full ${mapTileClassName}`}
-              scrollWheelZoom={false}
-            >
-              <TileLayer attribution={mapTileAttribution} url={mapTileUrl} />
+            <MapContainer center={[CITY_CENTER.lat, CITY_CENTER.lng]} zoom={12} className="h-full w-full" scrollWheelZoom={false}>
+              <BaseMap />
               {showHeatmap && <HeatmapLayer points={heatPoints} visible={showHeatmap} />}
-              {tickets.map(t => (
-                <CircleMarker
-                  key={t.id}
-                  center={[t.latitude, t.longitude]}
-                  radius={statusMapRadius(t.status)}
-                  pathOptions={{
-                    color: statusMapColor(t.status),
-                    fillColor: statusMapColor(t.status),
-                    fillOpacity: 0.5,
-                    weight: 1.5,
-                  }}
-                >
-                  <Popup>
-                    <div className="space-y-1 text-xs">
-                      <p className="font-bold">{t.category}</p>
-                      {t.description && (
-                        <p className="text-text-secondary">
-                          {t.description.length > 110 ? `${t.description.slice(0, 110)}…` : t.description}
-                        </p>
-                      )}
-                      <p className="text-text-tertiary">
-                        <span className="text-text-secondary">Status: </span>
-                        {mapStatusLabel(t.status)}
-                      </p>
-                      <p className="text-text-tertiary">
-                        <span className="text-text-secondary">Severity: </span>
-                        {t.severity}
-                      </p>
-                      <p className="text-text-quaternary">
-                        Reported {relativeTime(t.created_at)}
-                      </p>
-                    </div>
-                  </Popup>
-                </CircleMarker>
-              ))}
+              <ClusteredMarkers items={items} />
             </MapContainer>
           </div>
         </>
       )}
 
       {/* Ward health + what's trending */}
-      {!loading && wards.length > 0 && (
+      {wards.length > 0 && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <section aria-label="Ward health" className="rounded-lg border border-border-default bg-surface-card p-5">
+          <section aria-label="Area health" className="rounded-lg border border-border-default bg-surface-card p-5">
             <h2 className="mb-4 flex items-center gap-2 text-heading font-semibold">
               <Activity size={16} className="text-brand-lime" aria-hidden="true" />
-              Ward health
+              Area health and who is responsible
             </h2>
-            <ul className="space-y-2.5">
+            <ul className="space-y-3">
               {wards.map(w => (
-                <li key={w.id} className="flex items-center justify-between gap-3">
-                  <span className="truncate text-sm text-text-secondary">{w.name}</span>
-                  <span className={`shrink-0 font-mono text-sm font-semibold ${uhsTone(w.uhs_score)}`}>
-                    {w.uhs_score.toFixed(1)}
-                  </span>
+                <li key={w.id} className="space-y-0.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="truncate text-sm text-text-primary">{w.name}</span>
+                    <span className={`shrink-0 font-mono text-sm font-semibold ${uhsBand(w.uhs_score).text}`}>
+                      {w.uhs_score === null ? 'Not enough reports yet' : w.uhs_score.toFixed(1)}
+                    </span>
+                  </div>
+                  {w.civic_body && (
+                    <p className="flex flex-wrap items-center gap-x-2 text-[11px] text-text-tertiary">
+                      <span>{w.civic_body}</span>
+                      <Phone size={10} aria-hidden="true" />
+                      {w.helplines.map(n => <a key={n} href={`tel:${n}`} className="underline hover:text-brand-lime">{n}</a>)}
+                    </p>
+                  )}
+                  {w.note && <p className="text-[11px] text-text-tertiary">{w.note}</p>}
                 </li>
               ))}
             </ul>
+            <p className="mt-4 border-t border-border-default pt-3 text-[11px] leading-relaxed text-text-tertiary">
+              {pulse?.score_explanation} Area boundaries are approximate, not official ward lines.
+            </p>
           </section>
 
           <section aria-label="Most reported issues" className="rounded-lg border border-border-default bg-surface-card p-5">
             <h2 className="mb-4 flex items-center gap-2 text-heading font-semibold">
               <TrendingUp size={16} className="text-brand-lime" aria-hidden="true" />
-              Most reported right now
+              Most open reports by type
             </h2>
             {pulse && pulse.trending_categories.length > 0 ? (
               <ul className="space-y-2.5">
@@ -398,28 +401,19 @@ export const PublicMap: React.FC = () => {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-text-tertiary">Nothing is trending at the moment.</p>
+              <p className="text-sm text-text-tertiary">No open reports right now.</p>
             )}
 
             {pulse && pulse.critical_wards > 0 && (
               <p className="mt-4 flex items-start gap-2 rounded-md border border-status-escalated/30 bg-status-escalated/10 p-3 text-xs text-text-secondary">
                 <AlertTriangle size={13} className="mt-px shrink-0 text-status-escalated" aria-hidden="true" />
-                <span>
-                  {pulse.critical_wards} {pulse.critical_wards === 1 ? 'ward is' : 'wards are'} under heavy
-                  strain. Open issues there are being prioritised.
-                </span>
+                <span>{pulse.pulse_alerts.join(' ')}</span>
               </p>
             )}
           </section>
         </div>
       )}
 
-      {!loading && tickets.length === 0 && wards.length === 0 && (
-        <p className="flex items-center justify-center gap-2 py-6 text-sm text-text-tertiary">
-          <MapPin size={14} aria-hidden="true" />
-          No city data available right now.
-        </p>
-      )}
     </div>
   );
 };
