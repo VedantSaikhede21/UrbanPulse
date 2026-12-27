@@ -221,7 +221,16 @@ def seed_db():
         citizen_bob = Citizen(email="bob@example.com", name="Bob Fernandes", reputation_score=85)
         citizen_charlie = Citizen(email="charlie@example.com", name="Charlie Patel", reputation_score=150)
         
-        db.add_all([citizen_alice, citizen_bob, citizen_charlie])
+        # Enough residents that nobody has over ten reports in a day, which the
+        # fraud check would flag as spam.
+        others = [
+            Citizen(email=f"resident{n}@example.com", name=name, reputation_score=100)
+            for n, name in enumerate((
+                "Deepa Nair", "Eshan Kulkarni", "Fatima Shaikh", "Gaurav Pawar", "Hema Iyer",
+                "Imran Ansari", "Jaya Mhatre", "Kiran Bhosale", "Lata Joshi",
+            ), start=1)
+        ]
+        db.add_all([citizen_alice, citizen_bob, citizen_charlie, *others])
         db.commit()
 
         # 6. Seed Departments and link Officers
@@ -264,7 +273,7 @@ def seed_db():
         print("Seeding Tickets...")
         _seed_tickets(
             db,
-            [citizen_alice, citizen_bob, citizen_charlie],
+            [citizen_alice, citizen_bob, citizen_charlie, *others],
             {d.name: d for d in (dept_roads, dept_water, dept_sanitation, dept_electrical)},
             {o.department: o for o in (officer_dave, officer_elisa, officer_frank, officer_grace)},
         )
