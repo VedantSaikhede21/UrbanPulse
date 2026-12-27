@@ -42,7 +42,7 @@ const timeline = [
     time: '10:23 AM',
     icon: Bell,
     title: 'Citizen notified',
-    detail: 'SMS sent · "Your issue has been resolved"',
+    detail: 'In the app: "Your report has been marked resolved"',
     color: 'text-status-progress',
     bg: 'bg-status-progress/10',
     border: 'border-status-progress/30',
@@ -61,11 +61,12 @@ export function PipelineSection() {
           transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
           className="text-center mb-16"
         >
-          <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-brand-lime mb-4 block">A Day With UrbanPulse</span>
+          <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-brand-lime mb-4 block">Example: a day with UrbanPulse</span>
           <h2 className="text-3xl sm:text-4xl font-serif italic font-bold leading-tight">
             One complaint.{' '}
             <span className="text-text-tertiary">Start to finish.</span>
           </h2>
+          <p className="mt-3 text-xs text-text-tertiary">An illustration with made-up times and figures, not a real report.</p>
         </motion.div>
 
         <div className="max-w-2xl mx-auto">

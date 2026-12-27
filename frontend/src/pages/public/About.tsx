@@ -19,7 +19,7 @@ const FEATURES = [
   {
     icon: Languages,
     title: 'Multilingual Intake',
-    description: 'Citizens report issues via the web app or WhatsApp. Voice notes, photos and videos are accepted, and the AI pipeline understands the description in any language you write it in.',
+    description: 'Citizens report issues via the web app or WhatsApp. Photos and voice notes can be attached. When the AI service is available it reads the description; when it is not, simple rules are used and the report says so.',
   },
   {
     icon: Shield,
@@ -44,12 +44,12 @@ const FEATURES = [
   {
     icon: Map,
     title: 'Ward Health Scoring',
-    description: 'Each ward gets a dynamic Urban Health Score (0–100) that moves as issues are triaged and verified, so strain is visible before it becomes a crisis.',
+    description: 'Each area gets a 0–100 score worked out from its real reports: the share fixed and the share not open past their deadline. Below 5 reports there is no score.',
   },
   {
     icon: CheckCircle2,
     title: 'Auto Verification',
-    description: 'When an officer marks a ticket resolved, a verification agent reviews the closure evidence and confirms the fix before the ticket is closed.',
+    description: 'When an officer marks a ticket fixed, the repair photo is checked. If that check cannot run or is unsure, a person reviews it; nothing is verified by default.',
   },
   {
     icon: BarChart3,
@@ -71,7 +71,7 @@ const TECH_STACK = [
   { icon: Server, label: 'Backend', value: 'FastAPI + LangGraph' },
   { icon: BrainCircuit, label: 'AI Model', value: 'Gemini 2.5 Flash' },
   { icon: Layers, label: 'Frontend', value: 'React + Tailwind CSS' },
-  { icon: Database, label: 'Database', value: 'Supabase (PostgreSQL)' },
+  { icon: Database, label: 'Database', value: 'PostgreSQL + PostGIS' },
   { icon: Map, label: 'Maps', value: 'Leaflet + basemap tiles' },
   { icon: Cpu, label: 'Orchestration', value: 'Multi-agent LangGraph pipeline' },
 ];
@@ -86,7 +86,7 @@ export const About: React.FC = () => {
       {/* Hero Section */}
       <section className="border-b border-border-default pb-8">
         <div className="flex items-center gap-2 text-brand-lime mb-2">
-          <Activity size={18} className="animate-pulse" />
+          <Activity size={18} aria-hidden="true" />
           <h1 className="text-xl font-serif italic font-bold">About UrbanPulse AI</h1>
         </div>
         <p className="text-text-secondary text-sm max-w-2xl leading-relaxed">
