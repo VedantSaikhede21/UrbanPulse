@@ -54,7 +54,11 @@ export const HeatmapLayer: React.FC<HeatmapLayerProps> = ({
       blur,
       max,
       gradient,
-      maxZoom: 17,
+      // leaflet.heat halves a point's weight for every zoom level below
+      // maxZoom. At 17 the city view (zoom 12) drew each report at 1/32
+      // strength, which was close to invisible.
+      maxZoom: 12,
+      minOpacity: 0.25,
     });
     layer.addTo(map);
     layerRef.current = layer;
