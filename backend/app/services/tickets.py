@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
@@ -15,7 +16,7 @@ from app.db.models import Ticket
 from app.services import audit, notifications
 from app.services.routing import CATEGORIES
 from app.services.sla import compute_expected_resolution
-from app.services.storage import get_storage, stored_key
+from app.services.storage import get_storage, normalize_media_key, stored_key
 
 logger = structlog.get_logger(__name__)
 
@@ -143,7 +144,8 @@ def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_m
     rows = db.execute(
         text("""
             SELECT id FROM tickets
-            WHERE ST_DWithin(
+            WHERE NOT coalesce(is_spam, false) AND NOT coalesce(is_duplicate, false)
+              AND ST_DWithin(
                 location_geom,
                 ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
                 :radius
@@ -158,6 +160,15 @@ def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_m
     return [serialize_public_ticket(t) for t in tickets]
 
 
+# Emails, and runs of ten or more digits (phone, Aadhaar) with spaces or dashes.
+_CONTACTS = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d(?:[ -]?\d){9,}")
+
+
+def _hide_contacts(description: Optional[str]) -> Optional[str]:
+    """Residents sometimes type their number; the public map must not show it."""
+    return _CONTACTS.sub("[hidden]", description) if description else description
+
+
 def serialize_public_ticket(t: Ticket) -> dict:
     """Guest-facing shape for the public geospatial API.
 
@@ -169,7 +180,7 @@ def serialize_public_ticket(t: Ticket) -> dict:
         "id": str(t.id),
         "category": t.category,
         "severity": t.severity,
-        "description": t.description,
+        "description": _hide_contacts(t.description),
         "status": t.status,
         "latitude": t.latitude,
         "longitude": t.longitude,
@@ -207,12 +218,11 @@ def create_ticket(db: Session, role: str, user_id: str, body, background=None) -
         _refuse(
             f"This location is outside the area we cover. Please pick a spot in {CITY_NAME}."
         )
-    # Media values are cleaned here before storage (normalize_media_key in
-    # services/storage.py plugs in at this point).
-    original_media_url = body.original_media_url
-    voice_note_url = body.voice_note_url
-    if any(v and len(v) > 500 for v in (original_media_url, voice_note_url)):
-        _refuse("The attached file link is too long. Please upload the file again.")
+    try:
+        original_media_url = normalize_media_key(body.original_media_url)
+        voice_note_url = normalize_media_key(body.voice_note_url)
+    except ValueError:
+        _refuse("The attached file was not recognised. Please upload it again.")
 
     # Only a resident owns a report. One filed by staff has no citizen; the
     # audit row below records who filed it.

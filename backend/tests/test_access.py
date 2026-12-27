@@ -259,7 +259,7 @@ def test_audit_filters_and_offset(client, world):
     ({"severity": "catastrophic"}, "Severity"),
     ({"latitude": 12.97, "longitude": 77.59}, "outside the area"),
     ({"description": "x" * 2001}, "description"),
-    ({"original_media_url": "u" * 600}, "upload the file again"),
+    ({"original_media_url": "u" * 600}, "upload it again"),
 ])
 def test_bad_report_is_a_422_with_a_plain_message(client, world, change, word):
     res = client.post("/api/tickets", headers=world.headers("owner"), json=report(**change))
