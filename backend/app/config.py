@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     # restart and do not span multiple workers.
     REDIS_URL: Optional[str] = None
 
+    # Run triage inside the API process when no worker can take it.
+    TRIAGE_IN_PROCESS: bool = True
+    # How often overdue tickets are escalated and lost triage is retried.
+    # 0 turns the timer off.
+    SWEEP_INTERVAL_SECONDS: int = 60
+
     # Environments that must behave like production for safety checks.
     # Both "production" and "staging" reject placeholder secrets at
     # import time and refuse to enable dev-bypass flags. "staging"

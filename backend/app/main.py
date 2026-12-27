@@ -16,6 +16,7 @@ from slowapi.errors import RateLimitExceeded
 from app.limiter import limiter
 from sqlalchemy.orm import Session
 
+from app import queue
 from app.agents import runtime
 from app.auth import scope
 from app.auth.deps import AuthUser, get_current_user, get_optional_user
@@ -104,6 +105,12 @@ async def load_graphs():
         import logging
         logging.error(f"Failed to load agent graphs: {e}")
         raise
+    app.state.maintenance = asyncio.create_task(queue.maintenance_loop())
+
+
+@app.on_event("shutdown")
+async def stop_maintenance():
+    app.state.maintenance.cancel()
 
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

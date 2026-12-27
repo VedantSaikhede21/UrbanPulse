@@ -290,13 +290,9 @@ def create_ticket(db: Session, role: str, user_id: str, body, background=None) -
 
 
 async def _enqueue_triage_async(ticket_id: str) -> None:
-    """Background-task wrapper around queue.enqueue_triage.
-
-    Swallows all exceptions: a missing or unreachable Redis is
-    logged, the ticket stays in processing_state='pending', and
-    the operator can re-enqueue via the SSE endpoint or a future
-    maintenance job. The user request must never 5xx because
-    the worker is down.
+    """Background-task wrapper around queue.enqueue_triage, which falls back
+    to this process when Redis cannot take the job. The request must never
+    5xx over triage.
     """
     from app.queue import enqueue_triage
     try:

@@ -6,8 +6,15 @@ a staff identity must provision the Officer row first and remove it
 after, otherwise staff tokens downgrade to citizen and staff endpoints
 answer 401/403.
 """
+import os
+
 import pytest
 from sqlalchemy import text
+
+# Tests drive triage and the sweep themselves; background threads would race
+# them. Set before anything imports app.config.
+os.environ.setdefault("TRIAGE_IN_PROCESS", "false")
+os.environ.setdefault("SWEEP_INTERVAL_SECONDS", "0")
 
 VALID_STAFF_ROLES = ("officer", "dept_head", "admin", "super_admin")
 
