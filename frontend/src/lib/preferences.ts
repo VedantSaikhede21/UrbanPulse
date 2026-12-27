@@ -3,7 +3,6 @@
  * maps can read it synchronously and signed-out visitors can still set it.
  */
 import { apiFetch } from './api';
-import { mapTileAttribution, mapTileClassName, mapTileUrl } from './mapTiles';
 
 export type MapStyle = 'street' | 'satellite';
 
@@ -29,17 +28,6 @@ export function setDefaultMap(style: MapStyle): void {
   } catch {
     // Private browsing with storage blocked: the choice lasts for this page only.
   }
-}
-
-/** Props for a react-leaflet <TileLayer>, plus the class for the map container. */
-export function mapLayer(style: MapStyle) {
-  return style === 'satellite'
-    ? {
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics',
-        className: '',
-      }
-    : { url: mapTileUrl, attribution: mapTileAttribution, className: mapTileClassName };
 }
 
 async function preferencesRequest(init?: RequestInit): Promise<Preferences> {

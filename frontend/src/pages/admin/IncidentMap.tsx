@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
+import { MapContainer } from 'react-leaflet';
 import { AlertTriangle, Loader, Flame } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { apiFetch } from '../../lib/api';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
-import { fetchPreferences, getDefaultMap, mapLayer, type MapStyle } from '../../lib/preferences';
+import { BaseMap } from '../../components/map/BaseMap';
+import { ClusteredMarkers, type MapItem } from '../../components/map/ClusteredMarkers';
 import {
   OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, isResolvedStatus, statusLabel, statusMapColor,
 } from '../../lib/ticketStatus';
@@ -25,15 +26,11 @@ export const IncidentMap: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
-  const [style, setStyle] = useState<MapStyle>(getDefaultMap);
   const [officers, setOfficers] = useState<Officer[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const { role } = useAuth();
-  const layer = mapLayer(style);
 
   useEffect(() => {
-    // The saved choice may come from another device.
-    fetchPreferences().then(p => setStyle(p.default_map), () => {});
     apiJson<Officer[]>('/api/officers').then(setOfficers, () => {});
   }, []);
 
@@ -74,6 +71,26 @@ export const IncidentMap: React.FC = () => {
       const pri = Math.min(1, Math.max(0, t.priority_score / 3)) * 0.5;
       return { lat: t.latitude, lng: t.longitude, weight: Math.min(1, open + pri) };
     }),
+    [tickets],
+  );
+
+  const markers: MapItem[] = useMemo(
+    () => tickets.map(t => ({
+      id: t.id,
+      lat: t.latitude,
+      lng: t.longitude,
+      color: statusMapColor(t.status),
+      radius: PRIORITY_RADIUS[t.priority_score] ?? 10,
+      label: `${t.category}, ${statusLabel(t.status)}`,
+      popup: (
+        <div className="text-xs space-y-1">
+          <p className="font-bold">{t.category}</p>
+          <p className="text-gray-500">{t.description?.slice(0, 100)}</p>
+          <p className="font-mono font-bold">{statusLabel(t.status)}</p>
+          <button type="button" className="underline" onClick={() => setOpenId(t.id)}>Open ticket</button>
+        </div>
+      ),
+    })),
     [tickets],
   );
 
@@ -142,11 +159,6 @@ export const IncidentMap: React.FC = () => {
               <Flame size={12} />
               {showHeatmap ? 'Heatmap on' : 'Heatmap off'}
             </button>
-            <select aria-label="Map style" value={style} onChange={e => setStyle(e.target.value as MapStyle)}
-              className="focus-ring rounded border border-border-default bg-background px-2 py-1 text-[10px] font-mono text-foreground">
-              <option value="street">Street map</option>
-              <option value="satellite">Satellite</option>
-            </select>
             <div className="flex items-center gap-3 flex-wrap">
               {LEGEND.map(status => (
                 <span key={status} className="flex items-center gap-1">
@@ -162,36 +174,12 @@ export const IncidentMap: React.FC = () => {
             <MapContainer
               center={[avgLat, avgLng]}
               zoom={13}
-              className={`h-full w-full ${layer.className}`}
+              className="h-full w-full"
               scrollWheelZoom={true}
             >
-              <TileLayer key={style} attribution={layer.attribution} url={layer.url} />
+              <BaseMap />
               <HeatmapLayer points={heatPoints} visible={showHeatmap} />
-              {tickets.map(t => (
-                <CircleMarker
-                  key={t.id}
-                  center={[t.latitude, t.longitude]}
-                  radius={PRIORITY_RADIUS[t.priority_score] ?? 10}
-                  pathOptions={{
-                    color: statusMapColor(t.status),
-                    fillColor: statusMapColor(t.status),
-                    fillOpacity: 0.5,
-                    weight: 1.5,
-                  }}
-                >
-                  <Popup>
-                    <div className="text-xs space-y-1">
-                      <p className="font-bold">{t.category}</p>
-                      <p className="text-gray-500">{t.description?.slice(0, 100)}</p>
-                      <p className="text-gray-400">
-                        {t.latitude.toFixed(4)}, {t.longitude.toFixed(4)}
-                      </p>
-                      <p className="font-mono font-bold">{statusLabel(t.status)}</p>
-                      <button type="button" className="underline" onClick={() => setOpenId(t.id)}>Open ticket</button>
-                    </div>
-                  </Popup>
-                </CircleMarker>
-              ))}
+              <ClusteredMarkers items={markers} />
             </MapContainer>
           </div>
         </>

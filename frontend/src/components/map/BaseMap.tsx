@@ -1,26 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { TileLayer } from 'react-leaflet';
 import L from 'leaflet';
-import { apiFetch } from '../../lib/api';
-import { supabase } from '../../lib/supabase';
 import { hasCartoBasemapKey, mapTileAttribution, mapTileUrl, satelliteAttribution, satelliteTileUrl } from '../../lib/mapTiles';
+import { getDefaultMap, setDefaultMap, type MapStyle } from '../../lib/preferences';
 
-type View = 'street' | 'satellite';
-const STORAGE_KEY = 'urbanpulse-map-view';
 const DARK_FILTER = '[filter:invert(1)_hue-rotate(180deg)_brightness(0.78)_contrast(1.12)_saturate(0.65)]';
-
-function storedView(): View | null {
-  const v = localStorage.getItem(STORAGE_KEY);
-  return v === 'street' || v === 'satellite' ? v : null;
-}
 
 /**
  * Basemap with a street/satellite switch and a notice when tiles fail.
- * Use inside a MapContainer in place of a TileLayer. The first choice comes from
- * the signed-in user's `default_map` preference.
+ * Use inside a MapContainer in place of a TileLayer. It opens in the
+ * style saved in Settings; switching here changes it on this device.
  */
 export function BaseMap() {
-  const [view, setView] = useState<View>(() => storedView() ?? 'street');
+  const [view, setView] = useState<MapStyle>(getDefaultMap);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const controls = useRef<HTMLDivElement>(null);
@@ -31,20 +23,10 @@ export function BaseMap() {
       L.DomEvent.disableClickPropagation(controls.current);
       L.DomEvent.disableScrollPropagation(controls.current);
     }
-    if (storedView()) return;
-    let cancelled = false;
-    supabase.auth.getSession()
-      .then(({ data }) => (data.session ? apiFetch('/api/me/preferences') : null))
-      .then(res => (res?.ok ? res.json() : null))
-      .then(prefs => {
-        if (!cancelled && prefs?.default_map === 'satellite' && !storedView()) setView('satellite');
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
   }, []);
 
-  const choose = (v: View) => {
-    localStorage.setItem(STORAGE_KEY, v);
+  const choose = (v: MapStyle) => {
+    setDefaultMap(v);
     setFailed(false);
     setView(v);
   };

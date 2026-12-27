@@ -7,6 +7,7 @@ import { formatCoordinates } from '../../utils/location';
 import { apiFetch } from '../../lib/api';
 import { BaseMap } from '../map/BaseMap';
 import { CITY_CENTER } from '../../lib/city';
+import { reverseGeocode } from '../../utils/location';
 
 export interface LocationData {
   latitude: number;
@@ -38,15 +39,6 @@ interface Place {
   label: string;
   latitude: number;
   longitude: number;
-}
-
-async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
-  try {
-    const res = await apiFetch(`/api/geocode/reverse?latitude=${lat}&longitude=${lng}`);
-    return res.ok ? (await res.json()).address : null;
-  } catch {
-    return null;
-  }
 }
 
 function ClickHandler({ onMapClick }: { onMapClick: (latlng: LatLng) => void }) {
@@ -119,8 +111,10 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
   }, [handleLocationUpdate]);
 
   const handleGpsClick = useCallback(() => {
+    // An unchanged position does not re-run the effect below, so put the pin back here.
+    if (gpsLat !== null && gpsLng !== null) handleLocationUpdate(gpsLat, gpsLng);
     requestLocation();
-  }, [requestLocation]);
+  }, [gpsLat, gpsLng, handleLocationUpdate, requestLocation]);
 
   // Runs only when asked (button or Enter), never while typing.
   const search = async () => {
