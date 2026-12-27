@@ -15,7 +15,7 @@ from app.db.models import Ticket
 from app.services import audit, notifications
 from app.services.routing import CATEGORIES
 from app.services.sla import compute_expected_resolution
-from app.services.storage import get_storage
+from app.services.storage import get_storage, stored_key
 
 logger = structlog.get_logger(__name__)
 
@@ -37,34 +37,21 @@ MANAGER_TRANSITIONS = {
 
 
 def _resolve_media_url(stored: Optional[str]) -> Optional[str]:
-    """Turn a stored media value into a fetchable URL.
+    """Turn a stored media value into a URL the browser can fetch now.
 
-    Phase 2.2 swap: the DB used to hold an absolute URL
-    (e.g. http://host:8000/uploads/abc.jpg). It now holds an
-    opaque storage key (e.g. `uploads/2026/09/05/abc.jpg` for
-    Supabase, or `/uploads/2026/09/05/abc.jpg` for local). We
-    re-sign on every read so the URL never goes stale in the
-    browser (Supabase signed URLs expire in 1h).
-
-    Pre-Phase-2.2 rows in the DB may still hold absolute URLs;
-    we detect that and pass them through unchanged so the
-    migration is not destructive for already-stored tickets.
+    Rows hold a storage key, signed afresh on every read. Older rows hold a URL
+    we once handed out; stored_key recovers the key from it. Links that are not
+    ours pass through unchanged.
     """
     if not stored:
         return None
-    # Heuristic: an absolute URL starts with a scheme. A storage
-    # key does not. Treating absolute URLs as already-resolved
-    # is the safe forward path; users with old tickets keep
-    # working until those tickets age out or are re-uploaded.
-    if "://" in stored:
+    key = stored_key(stored)
+    if key is None:
         return stored
     try:
-        return get_storage().public_url(stored)
+        return get_storage().public_url(key)
     except Exception:
-        # If the storage backend is misconfigured (e.g. bucket
-        # renamed in Supabase), do not 500 the whole ticket
-        # listing — return the raw key and let the frontend
-        # show a broken image rather than a 500.
+        # A misconfigured bucket must not 500 the whole ticket listing.
         return stored
 
 
