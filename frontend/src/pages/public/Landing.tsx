@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { PipelineSection } from '../../components/pipeline/PipelineSection';
-import { HeroSection } from '../../components/ui/HeroSection';
+import { StraightDown } from '../../components/story/StraightDown';
 import { apiFetch } from '../../lib/api';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapTiles';
@@ -121,10 +121,12 @@ export const Landing: React.FC = () => {
   useEffect(() => { loadStats(); }, [loadStats]);
 
   return (
-    <div className="min-h-screen bg-background text-foreground font-sans overflow-x-hidden">
+    <>
+    {/* ============= OPENING STORY =============
+        Outside the overflow-x-hidden wrapper: that would break its sticky stage. */}
+    <StraightDown />
 
-      {/* ============= HERO ============= */}
-      <HeroSection />
+    <div className="min-h-screen bg-background text-foreground font-sans overflow-x-hidden">
 
       {/* ============= WHY EXISTING SYSTEMS FAIL (narrative contrast) ============= */}
       <section className="relative py-28 px-6 border-t border-border-default overflow-hidden">
@@ -234,7 +236,9 @@ export const Landing: React.FC = () => {
         </div>
       </section>
 
-      <PipelineSection />
+      <div id="how-it-works" className="scroll-mt-16">
+        <PipelineSection />
+      </div>
 
       {/* ============= WHY NINE SPECIALISTS? — story flow ============= */}
       <section className="relative py-28 px-6 border-t border-border-default overflow-hidden">
@@ -580,5 +584,6 @@ export const Landing: React.FC = () => {
       {/* Footer is owned by PublicLayout, so the site has one. */}
 
     </div>
+    </>
   );
 };
