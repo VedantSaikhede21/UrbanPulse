@@ -27,6 +27,7 @@ from app.db.models import Citizen, Officer, Ticket
 from app.logging import configure_logging
 from app.routers.access import router as access_router
 from app.routers.analytics import router as analytics_router
+from app.routers.geocode import router as geocode_router
 from app.routers.agents import router as agents_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
@@ -80,6 +81,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.include_router(health_router)
 app.include_router(access_router)
 app.include_router(analytics_router)
+app.include_router(geocode_router)
 app.include_router(agents_router)
 app.include_router(whatsapp_router)
 
