@@ -72,6 +72,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.include_router(health_router)
+app.include_router(access_router)
 app.include_router(analytics_router)
 app.include_router(agents_router)
 app.include_router(whatsapp_router)
@@ -726,13 +727,25 @@ def delete_ticket(
 
 
 @app.get("/api/me", response_model=MeResponse)
-def get_me(current_user: AuthUser = Depends(get_current_user)):
+def get_me(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
+    department = officer_status = None
+    if current_user.id != ANONYMOUS_USER_ID:
+        officer = db.query(Officer).filter(Officer.id == uuid.UUID(current_user.id)).first()
+        if officer:
+            department = officer.department
+            officer_status = "active" if officer.is_active else "inactive"
+        else:
+            request = officers.latest_staff_request(db, current_user.id)
+            if request and request.status == "pending":
+                department, officer_status = request.department, "pending"
     return {
         "id": current_user.id,
         "role": current_user.role,
         "email": current_user.email,
         "phone": current_user.phone,
         "name": current_user.name,
+        "department": department,
+        "officer_status": officer_status,
     }
 
 
