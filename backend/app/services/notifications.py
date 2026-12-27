@@ -40,6 +40,8 @@ STATUS_MESSAGES = {
     "in_progress": "An officer has started work on your report.",
     "resolved": "Your report has been marked resolved — please confirm.",
     "verified": "Resolution verified — thank you for reporting this issue.",
+    "needs_review": "The repair photo needs a manual check before your report is closed.",
+    "escalated": "Your report passed its deadline and was escalated to the {dept} department.",
 }
 
 
@@ -110,6 +112,31 @@ def record_notification(
         db.rollback()
         logger.warning("notification_record_failed", error=str(e))
         raise
+
+
+def notify_status_change(db: Session, ticket: Ticket, status: Optional[str] = None) -> None:
+    """Tell the reporting citizen that their ticket reached a new status.
+
+    Call after the status is committed. Never raises: a lost notification
+    must not undo or fail the change it describes.
+    """
+    if ticket.citizen_id is None:
+        return
+    status = status or ticket.status
+    message = STATUS_MESSAGES.get(status, f"Status updated to {status}.").format(
+        dept=_dept_for_category(ticket.category)
+    )
+    try:
+        record_notification(
+            db,
+            ticket.citizen_id,
+            ticket.id,
+            type_=_type_for_status(status),
+            title=f"{ticket.category or 'Report'} · {status.replace('_', ' ')}",
+            message=message,
+        )
+    except Exception:
+        pass  # record_notification has already logged and rolled back
 
 
 def backfill_for_citizen(
