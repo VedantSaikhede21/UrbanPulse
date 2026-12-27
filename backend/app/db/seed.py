@@ -21,7 +21,7 @@ DEMO_ASSETS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "demo-as
 
 # category -> (department, seed location keys, sample complaints)
 CATEGORIES = {
-    "Roads & Potholes": ("Roads", ("pothole", "road_damage"), ("Deep pothole next to the bus stop", "Road surface broken after digging work")),
+    "Roads & Potholes": ("Roads", ("pothole", "road_damage", "airoli", "belapur"), ("Deep pothole next to the bus stop", "Road surface broken after digging work")),
     "Water Leak": ("Water", ("water_leak", "sewage"), ("Water pipe leaking onto the road", "Drain water overflowing on the footpath")),
     "Garbage & Sanitation": ("Sanitation", ("garbage", "dumping"), ("Garbage bin overflowing for two days", "Construction rubble dumped by the roadside")),
     "Streetlight & Electrical": ("Electrical", ("streetlight",), ("Streetlight off along the whole lane", "Loose cable hanging from a light pole")),
@@ -51,7 +51,7 @@ def _demo_photo(filename: str):
 
 
 def _seed_tickets(db: Session, citizens, departments, officers):
-    """48 sample tickets across every area, category and status.
+    """96 sample tickets across every area, category and status.
 
     Ages are relative to now and the random seed is fixed, so a re-run gives the
     same picture.
@@ -66,7 +66,7 @@ def _seed_tickets(db: Session, citizens, departments, officers):
     }
     by_area = {w.name: [k for k, v in SEED_LOCATIONS.items() if ward_for_point(v[0], v[1]) == w] for w in WARDS}
 
-    for i in range(48):
+    for i in range(96):
         status, age, late = AGES[i % len(AGES)]
         area = WARDS[(i + i // 7) % len(WARDS)]
         category = categories[(i + i // len(categories)) % len(categories)]

@@ -10,7 +10,8 @@ pytestmark = pytest.mark.skipif(
     not os.environ.get("RUN_DB_TESTS"), reason="seeding wipes the database"
 )
 
-TABLES = "notifications, agent_logs, audit_logs, tickets, officers, departments, citizens, wards"
+# Not departments or wards: the migrations create those and other tests need them.
+TABLES = "notifications, agent_logs, audit_logs, tickets, officers, citizens"
 
 
 def _snapshot():
@@ -34,7 +35,7 @@ def test_seed_is_repeatable_and_covers_every_state(monkeypatch):
         first = _snapshot()
         seed_db()
         assert _snapshot() == first
-        assert tuple(first) == (48, 6, 5, 4, True, True, True)
+        assert tuple(first) == (96, 6, 5, 4, True, True, True)
         with SessionLocal() as db:
             assert db.execute(text("SELECT count(*) FROM officers WHERE name = 'Dave Kumar' AND role = 'officer'")).scalar() == 1
     finally:

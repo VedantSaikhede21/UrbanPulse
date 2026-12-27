@@ -52,8 +52,7 @@ class Ward:
         )
 
 
-#: City centre. Navi Mumbai's Kharghar node area, which is also roughly the
-#: centroid of the serviced ward set below.
+#: City centre, between Nerul and CBD Belapur.
 CITY_NAME: str = os.getenv("URBANPULSE_CITY_NAME", "Navi Mumbai")
 CITY_STATE: str = os.getenv("URBANPULSE_CITY_STATE", "Maharashtra")
 CITY_AUTHORITY: str = os.getenv("URBANPULSE_CITY_AUTHORITY", "Navi Mumbai Municipal Corporation")
@@ -78,25 +77,68 @@ CITY_GEOCODE_VIEWBOX: str = os.getenv(
 _NMMC_LINES = ("1800222309", "1800222310")
 _PMC_LINES = ("1800227701",)
 
-#: The serviced areas. The rectangles are rough approximations, not official
-#: ward boundaries, and tile a block of the city so the spatial join resolves a
-#: ticket to at most one of them.
+#: The serviced areas: the nodes run by NMMC and PMC. The rectangles are rough
+#: approximations, not official ward boundaries, and never overlap, so the
+#: spatial join resolves a ticket to at most one of them. Changing them needs a
+#: migration, because the wards table holds a copy (see migration 014).
 WARDS: Tuple[Ward, ...] = (
     Ward(
-        name="Kharghar",
-        bounds=(73.0400, 19.0250, 73.0850, 19.0650),
-        civic_body="Panvel Municipal Corporation",
-        helplines=_PMC_LINES,
-    ),
-    Ward(
-        name="Vashi & Nerul",
-        bounds=(72.9900, 19.0250, 73.0400, 19.0650),
+        name="Airoli & Digha",
+        bounds=(72.9750, 19.1400, 73.0400, 19.1900),
         civic_body="Navi Mumbai Municipal Corporation",
         helplines=_NMMC_LINES,
     ),
     Ward(
-        name="Taloja & Karanjade",
-        bounds=(73.0400, 18.9850, 73.0850, 19.0250),
+        name="Ghansoli & Mahape",
+        bounds=(72.9750, 19.1100, 73.0400, 19.1400),
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
+    ),
+    Ward(
+        name="Kopar Khairane",
+        bounds=(72.9750, 19.0900, 73.0400, 19.1100),
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
+    ),
+    Ward(
+        name="Vashi & Turbhe",
+        bounds=(72.9750, 19.0550, 73.0400, 19.0900),
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
+    ),
+    Ward(
+        name="Nerul & Seawoods",
+        bounds=(72.9850, 18.9950, 73.0300, 19.0550),
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
+    ),
+    Ward(
+        name="CBD Belapur",
+        bounds=(73.0300, 18.9950, 73.0500, 19.0550),
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
+    ),
+    Ward(
+        name="Kharghar",
+        bounds=(73.0500, 19.0100, 73.0880, 19.0680),
+        civic_body="Panvel Municipal Corporation",
+        helplines=_PMC_LINES,
+    ),
+    Ward(
+        name="Taloja",
+        bounds=(73.0700, 19.0680, 73.1450, 19.1100),
+        civic_body="Panvel Municipal Corporation",
+        helplines=_PMC_LINES,
+    ),
+    Ward(
+        name="Kalamboli & Kamothe",
+        bounds=(73.0880, 19.0050, 73.1450, 19.0680),
+        civic_body="Panvel Municipal Corporation",
+        helplines=_PMC_LINES,
+    ),
+    Ward(
+        name="Panvel & Karanjade",
+        bounds=(73.0880, 18.9650, 73.1450, 19.0050),
         civic_body="Panvel Municipal Corporation",
         helplines=_PMC_LINES,
         note="Karanjade is a CIDCO node that may not be under the corporation; check with CIDCO.",
