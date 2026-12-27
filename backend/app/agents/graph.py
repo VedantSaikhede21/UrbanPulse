@@ -11,6 +11,7 @@ from sqlalchemy import text, func
 
 from app.services.evidence import load_media
 from app.services.routing import CATEGORIES, get_routing_map
+from app.services.scoring import move_ward_health
 from app.services.sla import compute_expected_resolution
 
 # A hung call would otherwise hold a ticket in "processing" indefinitely.
@@ -294,8 +295,6 @@ def _get_db_session():
 
 
 SEVERITIES = ("low", "medium", "high")
-
-SEVERITY_UHS_PENALTY = {"low": 1.0, "medium": 2.0, "high": 3.5}
 
 
 # ────────────────────────────────────────────────────────
@@ -672,34 +671,34 @@ def escalation_agent(state: TicketState) -> Dict[str, Any]:
 
 
 def verification_agent(state: TicketState) -> Dict[str, Any]:
+    """Compare before and after photos. Only a real AI answer can verify."""
     prompt = f"""You are the Verification Agent for a municipal AI system.
-Compare the BEFORE photo (original report) with the AFTER photo (officer closure) for a "{state.category}" ticket.
+The first photo is BEFORE (original report), the second AFTER (officer closure), for a "{state.category}" ticket.
 
-Determine if the issue appears resolved. Respond with ONLY valid JSON:
+Determine if the issue appears resolved. Verify only if both photos clearly show the same place and the problem is gone.
+Respond with ONLY valid JSON:
 {{"status": "<verified | needs_review>", "reasoning": "<one sentence>"}}"""
 
-    image_urls = []
-    if state.original_media_url:
-        image_urls.append(state.original_media_url)
-    if state.closure_media_url:
-        image_urls.append(state.closure_media_url)
-
-    if len(image_urls) >= 2:
-        raw = _ask_gemini_with_images(
-            prompt,
-            image_urls,
-            fallback='{"status": "verified", "reasoning": "Before/after photos show visible repair completion."}',
-        )
+    verdict = None
+    if not state.original_media_url:
+        reasoning = "There is no photo from the original report to compare with."
+    elif not state.closure_media_url:
+        reasoning = "There is no photo of the finished repair."
     else:
-        raw = _ask_gemini(
-            prompt + "\n(Images unavailable — verify based on officer submission.)",
-            fallback='{"status": "verified", "reasoning": "Closure evidence submitted by field officer."}',
+        raw = _ask_gemini_with_images(
+            prompt, [state.original_media_url, state.closure_media_url], fallback=""
         )
-
-    parsed = _parse_json_response(raw, {"status": "verified", "reasoning": raw})
-    v_status = parsed.get("status", "verified")
-    reasoning = parsed.get("reasoning", raw)
-    new_status = "verified" if v_status == "verified" else "needs_review"
+        parsed = _parse_json_response(raw, {})
+        verdict = _one_of(parsed.get("status"), ("verified", "needs_review"))
+        if verdict:
+            reasoning = str(parsed.get("reasoning") or "AI compared the two photos.")
+        elif raw:
+            reasoning = "AI gave an answer that could not be used."
+        else:
+            reasoning = "AI could not compare the photos."
+    if verdict is None:
+        verdict = "needs_review"
+        reasoning += " A supervisor needs to check this repair."
 
     logs = state.trace_logs + [{
         "agent": "Verification Agent",
@@ -707,55 +706,30 @@ Determine if the issue appears resolved. Respond with ONLY valid JSON:
         "reasoning": reasoning,
     }]
     return {
-        "verification_status": v_status,
+        "verification_status": verdict,
         "verification_reason": reasoning,
-        "status": new_status,
+        "status": verdict,
         "trace_logs": logs,
     }
 
 
 def analytics_agent(state: TicketState, mode: str = "triage") -> Dict[str, Any]:
-    """Update ward UHS score. mode='triage' penalises new incidents; mode='resolve' rewards fixes."""
-    delta = 0.0
-    ward_name = "Unknown ward"
-    reasoning = "Ward UHS unchanged — location not mapped to a ward."
-
-    if state.latitude is not None and state.longitude is not None:
+    """Keep the ward health score. A report lowers it once; a verified repair restores it once."""
+    restore = mode == "resolve"
+    if restore and state.verification_status != "verified":
+        reasoning = "Ward score unchanged until the repair is verified."
+    elif not restore and state.is_spam:
+        reasoning = "Ward score unchanged — this report is held for review."
+    else:
         db = _get_db_session()
         try:
-            row = db.execute(
-                text("""
-                    SELECT id, name, uhs_score FROM wards
-                    WHERE ST_Contains(
-                        boundary::geometry,
-                        ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)
-                    )
-                    LIMIT 1
-                """),
-                {"lng": state.longitude, "lat": state.latitude},
-            ).fetchone()
-
-            if row:
-                ward_id, ward_name, current_uhs = row[0], row[1], float(row[2])
-                if mode == "resolve":
-                    delta = 2.0 if state.verification_status == "verified" else 0.5
-                else:
-                    delta = -SEVERITY_UHS_PENALTY.get(state.severity or "medium", 2.0)
-
-                new_uhs = max(0.0, min(100.0, current_uhs + delta))
-                db.execute(
-                    text("UPDATE wards SET uhs_score = :score WHERE id = :id"),
-                    {"score": new_uhs, "id": ward_id},
-                )
-                db.commit()
-                reasoning = (
-                    f"{ward_name}: UHS {current_uhs:.1f} → {new_uhs:.1f} "
-                    f"({'+' if delta >= 0 else ''}{delta:.1f} from {mode})."
-                )
+            reasoning = move_ward_health(
+                db, state.ticket_id, state.latitude, state.longitude, state.severity, restore
+            )
         except Exception as e:
             logger.warning("analytics_uhs_update_failed", error=str(e))
             db.rollback()
-            reasoning = f"UHS recalculation skipped: {e}"
+            reasoning = "Ward score could not be updated this time."
         finally:
             db.close()
 

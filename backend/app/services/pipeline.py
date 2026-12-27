@@ -4,7 +4,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from app.db.models import Ticket
-from app.services import agent_logs, notifications
+from app.services import agent_logs, notifications, scoring
 from app.services.tickets import serialize_ticket
 
 logger = structlog.get_logger(__name__)
@@ -19,6 +19,8 @@ def run_verification(
 ) -> dict:
     ticket.closure_media_url = closure_media_url
     ticket.status = "resolved"
+    ticket.verification_status = None
+    ticket.verification_reason = None
     db.commit()
 
     state = TicketState(
@@ -27,18 +29,37 @@ def run_verification(
         original_media_url=ticket.original_media_url,
         closure_media_url=closure_media_url,
         category=ticket.category,
+        severity=ticket.severity,
         latitude=ticket.latitude,
         longitude=ticket.longitude,
         status="resolved",
     )
 
-    final = graph.invoke(state)
+    final: Dict[str, Any] = {}
+    seen_logs = 0
+    try:
+        for step in graph.stream(state):
+            for node_name, output in step.items():
+                final.update(output)
+                logs = output.get("trace_logs", [])
+                new_logs = [{**e, "node": node_name} for e in logs[seen_logs:]]
+                seen_logs = len(logs)
+                if new_logs:
+                    agent_logs.record_trace_entries(db, str(ticket.id), new_logs)
+    except Exception as e:
+        logger.warning("verification_failed", ticket_id=str(ticket.id), error=str(e))
+        db.rollback()
 
-    ticket.verification_status = final.get("verification_status")
-    ticket.verification_reason = final.get("verification_reason")
-    ticket.status = final.get("status", "verified")
+    ticket.verification_status = final.get("verification_status") or "needs_review"
+    ticket.verification_reason = final.get("verification_reason") or (
+        "The repair check could not run. A supervisor needs to check this repair."
+    )
+    ticket.status = final.get("status") or "needs_review"
     db.commit()
     db.refresh(ticket)
+    notifications.notify_status_change(db, ticket)
+    if ticket.status == "verified":
+        scoring.reward_verified_report(db, ticket)
     return serialize_ticket(ticket)
 
 
