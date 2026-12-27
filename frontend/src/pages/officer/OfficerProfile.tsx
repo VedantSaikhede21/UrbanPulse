@@ -1,20 +1,19 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Clock, Mail, Phone, Shield, User, Building2 } from 'lucide-react';
-import { Badge } from '../../components/ui/Badge';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
+import { SlaCountdown } from '../../components/ui/SlaCountdown';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
   ROLE_LABELS, apiJson, byUrgency, isDone, isOverdue, priorityLevel, shortId, useLoad,
   type Me, type StaffTicket,
 } from '../../lib/staff';
+import { plural } from '../../lib/time';
 import type { Officer } from '../../lib/types';
 import { TicketPanel } from '../dept/TicketPanel';
-import { LoadError, Spinner, Stat, StatusBadge } from '../dept/ui';
+import { Figures, LoadError, Page, RefreshError, Section, Spinner } from '../../components/ui/kit';
 
 export const OfficerProfile: React.FC = () => {
-  useDocumentTitle('Officer Profile');
-  const breadcrumbs = useBreadcrumbs();
+  useDocumentTitle('My record');
   const [openId, setOpenId] = useState<string | null>(null);
 
   const { data, error, loading, reload } = useLoad(async () => {
@@ -26,76 +25,67 @@ export const OfficerProfile: React.FC = () => {
     return { me, officers, mine: tickets.filter(t => t.assigned_officer_id === me.id) };
   });
 
-  if (loading) return <Spinner label="Loading your profile" />;
-  if (!data) return <LoadError title="Failed to load profile" message={error!} onRetry={reload} />;
+  if (loading) return <Spinner label="Loading your record" />;
+  if (!data) return <LoadError title="Your record did not load" message={error!} onRetry={reload} />;
 
   const { me, officers, mine } = data;
   const department = me.department ?? officers.find(o => o.id === me.id)?.department;
   const active = mine.filter(t => !isDone(t)).sort(byUrgency);
+  const done = mine.filter(isDone).length;
+  const late = active.filter(t => isOverdue(t)).length;
 
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-8 min-h-screen">
-      <Breadcrumbs items={breadcrumbs} />
-      <div className="border-b border-border-default pb-6">
-        <h1 className="text-2xl font-serif italic font-bold">Officer Profile</h1>
-        <p className="text-text-tertiary text-xs mt-1">Your account and the tickets in your name.</p>
-      </div>
+    <Page
+      title={done ? `You have fixed ${plural(done, 'problem')}` : 'Your first repair is still ahead'}
+      lead={[me.name || 'No name set', ROLE_LABELS[me.role] ?? me.role, department].filter(Boolean).join(', ')}
+    >
+      <RefreshError error={error} onRetry={reload} />
+      <Figures items={[
+        { label: 'Fixed', value: done },
+        { label: 'To do', value: active.filter(t => t.status !== 'needs_review').length },
+        { label: 'Late', value: late, late: late > 0 },
+        { label: 'Being checked', value: active.filter(t => t.status === 'needs_review').length },
+      ]} />
 
-      <div className="bg-panel-card border border-border-default rounded-lg p-6 space-y-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-full bg-brand-soft border border-brand-lime/20 flex items-center justify-center">
-            <User size={24} className="text-brand-lime" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold">{me.name || 'No name set'}</h2>
-            <p className="text-xs text-text-tertiary">{ROLE_LABELS[me.role] ?? me.role}</p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-text-tertiary">
-          <span className="flex items-center gap-2"><Mail size={12} /> {me.email || 'No email'}</span>
-          <span className="flex items-center gap-2"><Phone size={12} /> {me.phone || 'No phone'}</span>
-          <span className="flex items-center gap-2"><Building2 size={12} /> Department: {department ?? 'None'}</span>
-          <span className="flex items-center gap-2 font-mono"><Shield size={12} /> Login ID: {me.id}</span>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Stat label="Open" value={active.filter(t => t.status !== 'needs_review').length} />
-        <Stat label="Overdue" value={active.filter(t => isOverdue(t)).length} tone="text-status-escalated" />
-        <Stat label="Waiting for review" value={active.filter(t => t.status === 'needs_review').length} tone="text-status-progress" />
-        <Stat label="Completed" value={mine.filter(isDone).length} tone="text-status-resolved" />
-      </div>
-
-      <div>
-        <h3 className="text-sm font-semibold mb-4 flex items-center gap-2"><Clock size={14} /> Active Tickets ({active.length})</h3>
-        {active.length === 0 ? (
-          <div className="flex flex-col items-center py-12 text-center bg-panel-card border border-border-default rounded-lg" role="status">
-            <CheckCircle2 size={24} className="text-brand-lime mb-3" />
-            <p className="text-sm text-text-tertiary">No tickets assigned. Queue is clear.</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {active.map(t => (
-              <button type="button" key={t.id} onClick={() => setOpenId(t.id)}
-                className="focus-ring w-full text-left bg-panel-card border border-border-default rounded-lg p-4 flex items-center justify-between hover:border-brand-lime/30">
-                <span className="flex-1 min-w-0">
-                  <span className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-mono text-text-tertiary">{shortId(t.id)}</span>
-                    <StatusBadge status={t.status} />
-                  </span>
-                  <span className="block font-medium text-sm truncate">{t.category}</span>
-                  <span className="block text-xs text-text-tertiary truncate">{t.description}</span>
-                </span>
-                <span className="shrink-0 ml-3"><Badge type="priority" value={priorityLevel(t.priority_score)} /></span>
-              </button>
+      <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1fr)_330px]">
+        <Section title="In your name">
+          {active.length === 0 ? <EmptyState title="Nothing in your name" message="New jobs appear here once they are assigned to you." /> : (
+            <ul className="divide-y divide-line border-t-[1.5px] border-sage">
+              {active.map(t => (
+                <li key={t.id}>
+                  <button type="button" onClick={() => setOpenId(t.id)} className="group grid w-full gap-x-6 gap-y-2 py-4 text-left md:grid-cols-[minmax(0,1fr)_230px]">
+                    <span className="min-w-0">
+                      <span className="block text-lg font-semibold underline-offset-4 group-hover:underline">{t.category} <span className="ml-1 text-sm font-normal text-muted">{shortId(t.id)}</span></span>
+                      <span className="block truncate text-muted">{t.description}</span>
+                    </span>
+                    <span className="space-y-1">
+                      <StatusBadge ticket={t} hideFlag />
+                      <span className="flex flex-wrap items-baseline gap-x-3 text-sm text-muted">
+                        <SlaCountdown expectedResolutionAt={t.expected_resolution_at} status={t.status} />
+                        {priorityLevel(t.priority_score)} priority
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+        <Section title="Your account">
+          <dl className="divide-y divide-line border-t-[1.5px] border-sage">
+            {[['Email', me.email || 'Not set'], ['Phone', me.phone || 'Not set'], ['Department', department ?? 'None'], ['Login ID', me.id]].map(([label, value]) => (
+              <div key={label} className="py-3">
+                <dt className="text-sm text-muted">{label}</dt>
+                <dd className="break-words font-semibold">{value}</dd>
+              </div>
             ))}
-          </div>
-        )}
+          </dl>
+        </Section>
       </div>
 
       {mine.filter(t => t.id === openId).map(t => (
         <TicketPanel key={t.id} ticket={t} officers={officers} role={me.role} onClose={() => setOpenId(null)} onChanged={reload} />
       ))}
-    </div>
+    </Page>
   );
 };

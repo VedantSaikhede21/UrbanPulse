@@ -1,33 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  AlertTriangle, Calendar, Camera, CheckCircle2, Filter, MapPin, PlayCircle, ShieldAlert, Wrench, RotateCcw,
-} from 'lucide-react';
-import { Badge } from '../../components/ui/Badge';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { Camera } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
+import { EmptyState } from '../../components/ui/EmptyState';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
+import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useToast } from '../../components/ui/Toast';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { apiUpload } from '../../lib/api';
 import { statusLabel } from '../../lib/ticketStatus';
+import { formatWhen, plural } from '../../lib/time';
 import {
   ApiError, apiJson, apiJsonSlow, byUrgency, canSupervise, directionsUrl, isOverdue, mediaSrc, priorityLevel,
   shortId, useLoad, type Me, type StaffTicket,
 } from '../../lib/staff';
 import { Evidence } from '../dept/TicketPanel';
-import { StatusBadge } from '../dept/ui';
+import { LoadError, Notice, Page, RefreshError, Spinner, plainButton } from '../../components/ui/kit';
 
-type StatusFilter = 'all' | 'reported' | 'assigned' | 'in_progress';
+type StatusFilter = 'todo' | 'assigned' | 'in_progress' | 'needs_review';
 
 const FILTERS: { key: StatusFilter; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'reported', label: 'Reported' },
+  { key: 'todo', label: 'To do' },
   { key: 'assigned', label: 'Assigned' },
-  { key: 'in_progress', label: 'In Progress' },
+  { key: 'in_progress', label: 'In progress' },
+  { key: 'needs_review', label: 'Checking' },
 ];
 
 /** A repair photo that is chosen or uploaded but not yet accepted by the server. */
@@ -49,29 +45,24 @@ function loadDrafts(): Record<string, Draft> {
 }
 
 export const OfficerQueue: React.FC = () => {
-  useDocumentTitle('Officer Queue');
+  useDocumentTitle('Queue');
   const { toast } = useToast();
-  const breadcrumbs = useBreadcrumbs();
-  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [chosen, setChosen] = useState<string | null>(null);
+  const jobRef = useRef<HTMLElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState<StatusFilter>('todo');
   const [busy, setBusy] = useState<{ id: string; what: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(loadDrafts);
   const [confirming, setConfirming] = useState<string | null>(null);
-  /** What the repair check said about tickets closed during this visit. */
+  /** What the repair check said about reports closed during this visit. */
   const [results, setResults] = useState<StaffTicket[]>([]);
 
   const { data, error, loading, reload } = useLoad(async () => {
-    const [me, queue, all] = await Promise.all([
+    const [me, queue] = await Promise.all([
       apiJson<Me>('/api/me'),
       apiJson<StaffTicket[]>('/api/officers/queue'),
-      apiJson<StaffTicket[]>('/api/tickets'),
     ]);
-    return {
-      me,
-      queue: [...queue].sort(byUrgency),
-      // The queue endpoint only carries open work, so repairs that failed the check come from the full list.
-      waiting: all.filter(t => t.status === 'needs_review' && t.assigned_officer_id === me.id),
-      at: new Date(),
-    };
+    return { me, queue: [...queue].sort(byUrgency), at: new Date() };
   }, 15_000);
 
   // Kept outside React state too, so a reload or a failed request never costs the officer the photo.
@@ -89,7 +80,7 @@ export const OfficerQueue: React.FC = () => {
     setBusy({ id, what: 'start' });
     try {
       await apiJson(`/api/tickets/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'in_progress' }) });
-      toast({ type: 'success', title: 'Work started', message: 'Ticket moved to In Progress.' });
+      toast({ type: 'success', title: 'Work started', message: 'The resident can now see that you are on it.' });
       await reload();
     } catch (err) {
       toast({ type: 'error', title: 'Could not start work', message: (err as Error).message });
@@ -127,7 +118,7 @@ export const OfficerQueue: React.FC = () => {
     } catch (err) {
       const message = err instanceof ApiError ? err.message
         : 'No answer from the server. The repair check may still be running; refresh in a moment before trying again.';
-      setDraft(id, { error: `Not resolved: ${message}` });
+      setDraft(id, { error: `Not sent: ${message}` });
     } finally {
       setConfirming(null);
       setBusy(null);
@@ -136,226 +127,101 @@ export const OfficerQueue: React.FC = () => {
   };
 
   const tickets = data?.queue ?? [];
-  const waiting = (data?.waiting ?? []).filter(t => !results.some(r => r.id === t.id));
-  const shown = filter === 'all' ? tickets : tickets.filter(t => t.status === filter);
+  // A repair that a supervisor is checking is no longer a job to do.
+  const todo = tickets.filter(t => t.status !== 'needs_review');
+  const inFilter = (key: StatusFilter) => (key === 'todo' ? todo : tickets.filter(t => t.status === key));
+  const shown = inFilter(filter);
+  // The most urgent job is open until the officer picks another.
+  const job = shown.find(t => t.id === chosen) ?? shown[0];
 
-  if (loading) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen" role="status" aria-label="Loading your queue">
-        <div className="space-y-4">{Array.from({ length: 3 }).map((_, i) => <SkeletonCard key={i} />)}</div>
-      </div>
-    );
-  }
+  // Below the two-column width the job sits above the list, so bring it into view.
+  useEffect(() => {
+    if (chosen && window.innerWidth < 1280) jobRef.current?.scrollIntoView({ block: 'start' });
+  }, [chosen]);
 
-  if (!data) {
-    return (
-      <div className="mx-auto flex min-h-screen max-w-6xl flex-col items-center justify-center space-y-4 p-6 text-center">
-        <ShieldAlert size={24} className="text-status-progress" aria-hidden="true" />
-        <h2 className="text-lg font-semibold">We could not load your queue</h2>
-        <p className="max-w-md text-sm text-text-secondary">{error}</p>
-        <button type="button" onClick={reload} className="focus-ring inline-flex h-11 items-center gap-1.5 rounded-lg bg-brand-lime px-5 text-sm font-semibold text-background">
-          <RotateCcw size={14} aria-hidden="true" /> Try again
-        </button>
-      </div>
-    );
-  }
+  // The answer to a sent repair is above the list, out of sight of the button that sent it.
+  useEffect(() => {
+    if (results.length) resultsRef.current?.scrollIntoView({ block: 'center' });
+  }, [results]);
 
-  const overdueCount = tickets.filter(t => isOverdue(t)).length;
+  if (loading) return <Spinner label="Loading your queue" />;
+  if (!data) return <LoadError title="Your queue did not load" message={error!} onRetry={reload} />;
+
+  const late = todo.filter(t => isOverdue(t)).length;
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
-      <Breadcrumbs items={breadcrumbs} />
-      <div className="border-b border-border-default pb-6">
-        <h1 className="text-2xl font-serif italic font-bold">Field Officer Work Queue</h1>
-        <p className="text-text-tertiary text-xs mt-1">
-          {tickets.length} open ticket{tickets.length === 1 ? '' : 's'} assigned to you
-          {overdueCount > 0 && <span className="text-status-escalated"> · {overdueCount} overdue</span>}
-          . Highest priority first, then closest deadline.
-        </p>
-      </div>
+    <Page
+      title={todo.length === 0 ? 'Your queue is clear' : `${plural(todo.length, 'job')} to do${late ? `, ${late} late` : ''}`}
+      lead={todo.length === 0 ? 'New jobs appear here once they are assigned to you.' : 'Highest priority first, then the closest deadline.'}
+    >
+      <RefreshError error={error} onRetry={reload} />
 
-      {error && (
-        <div role="alert" className="bg-status-escalated/10 border border-status-escalated/30 text-status-escalated text-sm px-4 py-3 rounded flex items-center gap-2">
-          <AlertTriangle size={14} aria-hidden="true" /> Refresh failed: {error} Showing the last list received.
-        </div>
-      )}
+      {results.length > 0 && <div ref={resultsRef} className="space-y-3">{results.map(t => (
+        <Notice
+          key={t.id}
+          title={`${t.category} ${shortId(t.id)}: ${t.status === 'verified' ? 'repair checked and closed'
+            : t.status === 'needs_review' ? 'sent to a supervisor, not closed yet' : statusLabel(t.status)}`}
+          action={<button type="button" onClick={() => setResults(prev => prev.filter(r => r.id !== t.id))} className={plainButton}>Dismiss</button>}
+        >
+          {t.verification_reason}
+        </Notice>
+      ))}</div>}
 
-      {results.map(t => (
-        <div key={t.id} role="status" className={`rounded-lg border p-4 text-sm flex items-start gap-3 ${
-          t.status === 'verified' ? 'border-status-resolved/30 bg-status-resolved/10' : 'border-status-progress/30 bg-status-progress/10'
-        }`}>
-          {t.status === 'verified'
-            ? <CheckCircle2 size={18} className="text-status-resolved shrink-0" />
-            : <AlertTriangle size={18} className="text-status-progress shrink-0" />}
-          <div className="flex-1">
-            <p className="font-semibold">
-              {t.category} {shortId(t.id)}:{' '}
-              {t.status === 'verified' ? 'repair verified'
-                : t.status === 'needs_review' ? 'sent for review, not closed yet'
-                : statusLabel(t.status)}
-            </p>
-            {t.verification_reason && <p className="text-text-secondary text-xs mt-1">{t.verification_reason}</p>}
-          </div>
-          <button type="button" onClick={() => setResults(prev => prev.filter(r => r.id !== t.id))} className="focus-ring text-xs text-text-tertiary">
-            Dismiss
-          </button>
-        </div>
-      ))}
-
-      {waiting.length > 0 && (
-        <section aria-label="Waiting for review" className="space-y-3">
-          <h2 className="text-sm font-semibold">Waiting for review ({waiting.length})</h2>
-          {waiting.map(t => (
-            <div key={t.id} className="bg-surface-card border border-status-progress/30 rounded-xl p-4 space-y-3">
-              <p className="text-sm font-semibold">{t.category} <span className="font-mono text-xs text-text-tertiary">{shortId(t.id)}</span></p>
-              <p className="text-xs text-status-progress">{t.verification_reason || 'A supervisor has to check the repair photo.'}</p>
-              <Evidence ticket={t} />
-            </div>
-          ))}
-        </section>
-      )}
-
-      {tickets.length > 0 && (
-        <div className="flex items-center gap-1.5 border-b border-border-default pb-3">
-          <Filter size={14} className="text-text-tertiary" />
-          {FILTERS.map(f => (
-            <button
-              key={f.key}
-              type="button"
-              aria-pressed={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`focus-ring text-xs font-mono px-3 py-1 rounded transition-colors ${
-                filter === f.key ? 'bg-brand-lime text-background font-semibold' : 'text-text-secondary hover:text-foreground'
-              }`}
-            >
-              {f.label} ({f.key === 'all' ? tickets.length : tickets.filter(t => t.status === f.key).length})
-            </button>
-          ))}
-        </div>
-      )}
-
-      {shown.length === 0 ? (
-        <>
-          <EmptyState
-            icon={CheckCircle2}
-            title={filter === 'all' ? 'No open tickets in your queue' : `No ${statusLabel(filter).toLowerCase()} tickets`}
-            message="Tickets appear here once they are assigned to you."
-          />
-          {canSupervise(data.me.role) && (
-            <p className="text-center text-sm">
-              <Link to="/dept" className="text-brand-lime underline">Assign and review tickets on the Department Overview</Link>
-            </p>
-          )}
-        </>
+      {tickets.length === 0 ? (
+        canSupervise(data.me.role) && <Link to="/dept" className="btn">Assign and check work for the department</Link>
       ) : (
-        <div className="space-y-4">
-          {shown.map(ticket => {
-            const draft = drafts[ticket.id];
-            const working = busy?.id === ticket.id ? busy.what : null;
-            const ready = Boolean(draft?.key || draft?.link?.trim());
-            return (
-              <article key={ticket.id} data-ticket={ticket.id}
-                className={`bg-surface-card border rounded-xl p-5 space-y-4 ${isOverdue(ticket) ? 'border-status-escalated/40' : 'border-border-default'}`}>
-                <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                  <div className="space-y-2 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono text-text-tertiary">{shortId(ticket.id)}</span>
-                      <Badge type="priority" value={priorityLevel(ticket.priority_score)} />
-                      <StatusBadge status={ticket.status} />
-                      {isOverdue(ticket) && <span className="text-[10px] font-mono uppercase text-status-escalated">Overdue</span>}
-                      {ticket.escalated_at && <span className="text-[10px] font-mono uppercase text-status-escalated">Escalated</span>}
-                    </div>
-                    <h3 className="font-semibold text-foreground">{ticket.category}</h3>
-                    <p className="text-sm text-text-secondary">{ticket.description}</p>
-                    {ticket.priority_reason && <p className="text-xs text-text-tertiary italic">{ticket.priority_reason}</p>}
-                    {ticket.verification_reason && (
-                      <p className="text-xs text-status-progress">Last repair check: {ticket.verification_reason}</p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-4 text-xs text-text-tertiary">
-                      <a href={directionsUrl(ticket)} target="_blank" rel="noreferrer" className="focus-ring flex items-center gap-1 text-brand-lime underline">
-                        <MapPin size={12} /> Directions ({ticket.latitude.toFixed(4)}, {ticket.longitude.toFixed(4)})
-                      </a>
-                      <span className="flex items-center gap-1"><Calendar size={12} /> {new Date(ticket.created_at).toLocaleDateString()}</span>
-                      <SlaCountdown expectedResolutionAt={ticket.expected_resolution_at} status={ticket.status} />
-                    </div>
-                    {ticket.voice_note_url && <audio controls src={mediaSrc(ticket.voice_note_url)} aria-label="Resident's voice note" className="h-9" />}
-                  </div>
-                  {ticket.original_media_url && (
-                    <a href={mediaSrc(ticket.original_media_url)} target="_blank" rel="noreferrer" className="focus-ring shrink-0 rounded">
-                      <img src={mediaSrc(ticket.original_media_url)} alt="Reported issue, open full size" className="w-28 h-28 object-cover rounded border border-border-default" />
-                    </a>
-                  )}
-                </div>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-14 gap-y-10 xl:grid-cols-[400px_minmax(0,1fr)]">
+          <section aria-label="Your jobs" className="order-2 xl:order-1">
+            <div role="group" aria-label="Filter jobs" className="segmented max-w-full overflow-x-auto">
+              {FILTERS.map(f => (
+                <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)} className="!gap-1.5 !px-3">
+                  {f.label} <span className="tnum">{inFilter(f.key).length}</span>
+                </button>
+              ))}
+            </div>
+            {shown.length === 0 ? (
+              <EmptyState title="Nothing here" message="Choose another filter to see the rest of your jobs." />
+            ) : (
+              <ul className="mt-4 divide-y divide-line">
+                {shown.map(t => {
+                  const current = t.id === job?.id;
+                  return (
+                    <li key={t.id}>
+                      <button type="button" aria-current={current || undefined} onClick={() => setChosen(t.id)}
+                        className="group relative w-full py-4 pl-6 pr-2 text-left">
+                        <span aria-hidden="true" className={`absolute left-0 top-[1.55rem] h-3 w-3 rounded-full bg-pink transition-transform duration-300 ${current ? 'scale-100' : 'scale-0'}`} />
+                        <span className={`block text-lg font-semibold underline-offset-4 group-hover:underline ${current ? '' : 'text-ink/80'}`}>{t.category}</span>
+                        <span className="block truncate text-muted">{t.description}</span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <StatusBadge ticket={t} hideFlag />
+                          <SlaCountdown expectedResolutionAt={t.expected_resolution_at} status={t.status} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="mt-6 text-sm text-muted">Refreshes every 15 seconds. Last updated {data.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.</p>
+          </section>
 
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-border-default">
-                  {(ticket.status === 'assigned' || ticket.status === 'reported') && (
-                    <button
-                      type="button"
-                      onClick={() => startWork(ticket.id)}
-                      disabled={busy !== null}
-                      className="focus-ring inline-flex items-center gap-1.5 text-xs bg-status-progress/10 text-status-progress border border-status-progress/30 px-3 py-1.5 rounded disabled:opacity-50"
-                    >
-                      <Wrench size={14} /> {working === 'start' ? 'Starting…' : 'Start Work'}
-                    </button>
-                  )}
-                  <Link to={`/shared/trace/${ticket.id}`} className="focus-ring inline-flex items-center gap-1.5 text-xs bg-brand-soft text-brand-lime border border-brand-lime/20 px-3 py-1.5 rounded">
-                    <PlayCircle size={14} /> Agent Trace
-                  </Link>
-                </div>
-
-                <div className="rounded border border-border-default bg-background/50 p-4 space-y-3">
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-text-tertiary">Submit resolution</p>
-                  {draft?.preview && (
-                    <img src={mediaSrc(draft.preview)} alt="Repair photo ready to submit" className="h-32 rounded border border-border-default object-cover" />
-                  )}
-                  {draft?.error && <p role="alert" className="text-xs text-status-escalated">{draft.error}</p>}
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <label className="focus-within:ring-2 focus-within:ring-brand-lime inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-border-default px-4 text-xs font-medium hover:border-brand-lime/40">
-                      <Camera size={14} aria-hidden="true" />
-                      {working === 'upload' ? 'Uploading photo…' : draft?.key ? 'Choose a different photo' : 'Take / upload repair photo'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        className="sr-only"
-                        disabled={busy !== null}
-                        onChange={e => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (file) uploadPhoto(ticket.id, file);
-                        }}
-                      />
-                    </label>
-                    {!draft?.key && (
-                      <input
-                        type="url"
-                        aria-label={`Repair photo link for ticket ${shortId(ticket.id)}`}
-                        placeholder="Or paste a photo link"
-                        value={draft?.link ?? ''}
-                        onChange={e => setDraft(ticket.id, { link: e.target.value })}
-                        className="focus-ring min-h-[44px] flex-1 rounded-lg border border-border-default bg-background px-3 py-2 text-sm"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setConfirming(ticket.id)}
-                      disabled={!ready || busy !== null}
-                      className="focus-ring inline-flex min-h-[44px] items-center justify-center rounded-lg bg-brand-lime px-4 text-xs font-semibold text-background disabled:opacity-50"
-                    >
-                      {working === 'resolve' ? 'Checking repair…' : 'Resolve ticket'}
-                    </button>
-                  </div>
-                  <p className="text-caption text-text-quaternary">A repair photo is required. It is checked before the ticket closes.</p>
-                </div>
-              </article>
-            );
-          })}
+          {job && (
+            <article ref={jobRef} key={job.id} data-ticket={job.id} aria-label={`${job.category} ${shortId(job.id)}`}
+              className="order-1 animate-fade-in scroll-mt-6 xl:sticky xl:top-8 xl:order-2 xl:self-start">
+              <Job
+                ticket={job}
+                draft={drafts[job.id]}
+                working={busy?.id === job.id ? busy.what : null}
+                disabled={busy !== null}
+                onStart={() => startWork(job.id)}
+                onPhoto={file => uploadPhoto(job.id, file)}
+                onLink={link => setDraft(job.id, { link })}
+                onSend={() => setConfirming(job.id)}
+              />
+            </article>
+          )}
         </div>
       )}
-
-      <div className="text-[11px] text-text-quaternary">
-        List refreshes every 15 seconds. Last updated {data.at.toLocaleTimeString()}.
-      </div>
 
       <ConfirmModal
         isOpen={confirming !== null}
@@ -363,11 +229,141 @@ export const OfficerQueue: React.FC = () => {
         onConfirm={() => confirming && resolve(confirming)}
         confirmLoading={busy?.what === 'resolve'}
         variant="warning"
-        title="Submit this repair?"
-        description="The photo is checked against the report. If the check passes the ticket is closed; otherwise a supervisor reviews it. You cannot undo this."
-        confirmLabel="Yes, resolve ticket"
+        title="Send this repair?"
+        description="The photo is compared with the report. If it matches, the report closes. If not, a supervisor looks at it. You cannot undo this."
+        confirmLabel="Yes, send it"
         cancelLabel="Keep working"
       />
-    </div>
+    </Page>
+  );
+};
+
+interface JobProps {
+  ticket: StaffTicket;
+  draft?: Draft;
+  working: string | null;
+  disabled: boolean;
+  onStart: () => void;
+  onPhoto: (file: File) => void;
+  onLink: (link: string) => void;
+  onSend: () => void;
+}
+
+/** The job being worked on, in the order it happens: go there, start, send the photo. */
+const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, onPhoto, onLink, onSend }) => {
+  const ready = Boolean(draft?.key || draft?.link?.trim());
+  const checking = ticket.status === 'needs_review';
+  const started = ticket.status !== 'assigned' && ticket.status !== 'reported';
+  const photo = ticket.original_media_url;
+  const step = 'grid grid-cols-[44px_minmax(0,1fr)] py-5';
+  const number = 'font-display text-[1.75rem] leading-none text-forest';
+  return (
+    <>
+      <div className="grid gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        {photo ? (
+          /\.(mp4|mov|webm)(\?|$)/i.test(photo)
+            ? <video src={mediaSrc(photo)} controls className="aspect-[4/3] w-full rounded-2xl bg-sage/25 object-cover" />
+            : (
+              <a href={mediaSrc(photo)} target="_blank" rel="noreferrer" className="block rounded-2xl">
+                <img src={mediaSrc(photo)} alt="Reported problem, open full size" className="aspect-[4/3] w-full rounded-2xl bg-sage/25 object-cover" />
+              </a>
+            )
+        ) : <p className="grid aspect-[4/3] place-items-center rounded-2xl bg-sage/25 text-muted">No photo was sent</p>}
+        <div className="space-y-4">
+          <div>
+            <h2 className="text-[2rem]">{ticket.category}</h2>
+            <p className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+              <StatusBadge ticket={ticket} hideFlag />
+              <SlaCountdown expectedResolutionAt={ticket.expected_resolution_at} status={ticket.status} />
+            </p>
+          </div>
+          <p className="text-lg">{ticket.description}</p>
+          <p className="text-muted">
+            <span className="font-semibold text-ink">{priorityLevel(ticket.priority_score)} priority.</span> {ticket.priority_reason}
+          </p>
+          {ticket.voice_note_url && <audio controls src={mediaSrc(ticket.voice_note_url)} aria-label="Resident's voice note" className="h-10 w-full" />}
+          <p className="text-sm text-muted">
+            {shortId(ticket.id)}, reported {formatWhen(ticket.created_at)}{ticket.escalated_at && ', raised as late'}.{' '}
+            <Link to={`/shared/trace/${ticket.id}`} className="link">Watch the agents</Link>
+          </p>
+        </div>
+      </div>
+
+      {checking ? (
+        <div className="mt-8 space-y-6">
+          <Notice title="A supervisor is checking this repair">{ticket.verification_reason}</Notice>
+          <Evidence ticket={ticket} />
+        </div>
+      ) : ticket.verification_reason && (
+        <div className="mt-6"><Notice title="The last repair photo did not pass">{ticket.verification_reason}</Notice></div>
+      )}
+
+      <ol className="mt-8 divide-y divide-line border-y-[1.5px] border-sage">
+        <li className={step}>
+          <span aria-hidden="true" className={number}>1</span>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold">Go there</h3>
+              <p className="text-sm text-muted tnum">{ticket.latitude.toFixed(4)}, {ticket.longitude.toFixed(4)}</p>
+            </div>
+            <a href={directionsUrl(ticket)} target="_blank" rel="noreferrer" className="btn">Directions</a>
+          </div>
+        </li>
+        {!checking && <li className={step}>
+          <span aria-hidden="true" className={number}>2</span>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold">{started ? 'Work started' : 'Start work'}</h3>
+              <p className="text-sm text-muted">{started ? 'The resident can see that you are on it.' : 'Lets the resident know that you are on it.'}</p>
+            </div>
+            {!started && (
+              <button type="button" onClick={onStart} disabled={disabled} className={`btn ${ready ? '' : 'btn-main'}`}>
+                {working === 'start' ? 'Starting…' : 'Start work'}
+              </button>
+            )}
+          </div>
+        </li>}
+        <li className={step}>
+          <span aria-hidden="true" className={number}>{checking ? 2 : 3}</span>
+          <div>
+            <h3 className="text-lg font-semibold">{checking ? 'Send a better photo, if you have one' : 'Send a photo of the repair'}</h3>
+            <p className="text-sm text-muted">Take it from the same spot. It is compared with the report before it closes.</p>
+            {draft?.preview && <img src={mediaSrc(draft.preview)} alt="Repair photo ready to send" className="mt-4 h-40 rounded-xl object-cover" />}
+            {draft?.error && <p role="alert" className="mt-4"><span className="marked">{draft.error}</span></p>}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <label className="btn cursor-pointer focus-within:outline focus-within:outline-[3px] focus-within:outline-offset-2 focus-within:outline-forest">
+                <Camera size={18} aria-hidden="true" />
+                {working === 'upload' ? 'Uploading…' : draft?.key ? 'Choose another photo' : 'Add the photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="sr-only"
+                  disabled={disabled}
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) onPhoto(file);
+                  }}
+                />
+              </label>
+              {!draft?.key && (
+                <input
+                  type="url"
+                  aria-label={`Repair photo link for report ${shortId(ticket.id)}`}
+                  placeholder="Or paste a photo link"
+                  value={draft?.link ?? ''}
+                  onChange={e => onLink(e.target.value)}
+                  className="field !w-60"
+                />
+              )}
+              <button type="button" onClick={onSend} disabled={!ready || disabled} className={`btn ${ready || started ? 'btn-main' : ''}`}>
+                {working === 'resolve' ? 'Checking the repair…' : 'Send repair'}
+              </button>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </>
   );
 };
