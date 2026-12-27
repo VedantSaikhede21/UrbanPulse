@@ -350,7 +350,11 @@ async def upload_closure_media(
 
 # ── Notifications ─────────────────────────────────────────
 
-@app.get("/api/notifications", response_model=List[NotificationOut])
+class NotificationView(NotificationOut):
+    title: str = ""
+
+
+@app.get("/api/notifications", response_model=List[NotificationView])
 def list_notifications(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
     citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000" else None
     return notifications.list_notifications(db, citizen_id)
@@ -368,6 +372,10 @@ def mark_notification_read(
         raise HTTPException(status_code=403, detail="Only citizens can mark notifications read")
     if current_user.id == "00000000-0000-0000-0000-000000000000":
         raise HTTPException(status_code=401, detail="Authorization required")
+    try:
+        uuid.UUID(notification_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Notification not found or already read")
     ok = notifications.mark_read(db, current_user.id, notification_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Notification not found or already read")

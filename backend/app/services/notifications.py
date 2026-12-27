@@ -79,6 +79,7 @@ def _serialize(n: Notification) -> dict:
     return {
         "id": str(n.id),
         "ticket_id": str(n.ticket_id),
+        "title": n.title,
         "category": None,  # join deferred to caller if needed
         "status": n.type,  # legacy field; the frontend reads `type`
         "message": n.message,
@@ -196,6 +197,8 @@ def backfill_for_citizen(
                     title=f"{t.category or 'Report'} · {status.replace('_', ' ')}",
                     message=message,
                     read=False,
+                    # Dated when the ticket last changed, not when first viewed.
+                    created_at=t.updated_at or t.created_at,
                 )
             )
             db.commit()
@@ -223,7 +226,35 @@ def list_notifications(db: Session, citizen_id: Optional[str]) -> list[dict]:
         .order_by(Notification.created_at.desc(), Notification.id.desc())
         .all()
     )
-    return [_serialize(n) for n in rows]
+    return [_serialize(n) for n in _drop_duplicates(db, rows)]
+
+
+def _drop_duplicates(db: Session, rows: list) -> list:
+    """Delete repeats of one event, keeping a read copy if there is one.
+
+    The backfill can race the status-change write (or a second tab), leaving
+    two rows with the same ticket and title seconds apart.
+    """
+    kept: list = []
+    extra: list = []
+    for n in rows:
+        for i, k in enumerate(kept):
+            if (
+                k.ticket_id == n.ticket_id
+                and k.title == n.title
+                and abs((k.created_at - n.created_at).total_seconds()) < 60
+            ):
+                if n.read and not k.read:
+                    kept[i], n = n, k
+                extra.append(n)
+                break
+        else:
+            kept.append(n)
+    if extra:
+        for n in extra:
+            db.delete(n)
+        db.commit()
+    return kept
 
 
 def mark_read(
