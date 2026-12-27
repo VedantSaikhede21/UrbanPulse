@@ -1,6 +1,6 @@
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback } from 'react';
 import { Upload, X, FileAudio, File, AlertCircle } from 'lucide-react';
-import { formatFileSize, getFileKind, validateFile, ACCEPT_STRING, type FileKind } from '../../utils/file';
+import { formatFileSize, getFileKind, isHeic, toJpeg, validateFile, ACCEPT_STRING, type FileKind } from '../../utils/file';
 
 export type UploadState = 'local' | 'uploading' | 'uploaded' | 'failed';
 
@@ -68,7 +68,7 @@ const FileCard: React.FC<{
         <button
           type="button"
           onClick={() => onRemove(file.id)}
-          className="absolute top-1.5 right-1.5 bg-black/60 text-white rounded-full p-1 hover:bg-black opacity-0 group-hover:opacity-100 transition-opacity focus:opacity-100 focus:outline-none"
+          className="absolute top-1.5 right-1.5 bg-black/60 text-white rounded-full p-1 hover:bg-black focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-lime"
           aria-label={`Remove ${file.name}`}
         >
           <X size={12} />
@@ -98,22 +98,6 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   const [errors, setErrors] = useState<FileUploadError[]>([]);
   const errorsRef = useRef<HTMLDivElement>(null);
   const fileCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const trackedUrls = useRef<Set<string>>(new Set());
-
-  const revokeUrl = useCallback((url: string) => {
-    if (trackedUrls.current.has(url)) {
-      URL.revokeObjectURL(url);
-      trackedUrls.current.delete(url);
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      trackedUrls.current.forEach(url => URL.revokeObjectURL(url));
-      trackedUrls.current.clear();
-    };
-  }, []);
-
   const isDuplicate = useCallback((file: File): boolean => {
     return value.some(
       existing =>
@@ -123,10 +107,13 @@ export const FileUpload: React.FC<FileUploadProps> = ({
     );
   }, [value]);
 
-  const addFiles = useCallback((fileList: FileList | File[]) => {
+  // Preview URLs belong to whoever holds `value`: they must outlive this
+  // component, which is unmounted when the form moves to its next step.
+  const addFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     const newErrors: FileUploadError[] = [];
-    const remaining = maxFiles - value.length;
+    // A single-file picker replaces what is there.
+    const remaining = multi ? maxFiles - value.length : maxFiles;
     const toAdd = files.slice(0, Math.max(0, remaining));
 
     if (files.length > remaining) {
@@ -138,10 +125,22 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
     const validFiles: FileData[] = [];
 
-    for (const file of toAdd) {
-      if (isDuplicate(file)) {
+    for (let file of toAdd) {
+      if (multi && isDuplicate(file)) {
         newErrors.push({ id: `${file.name}-${Date.now()}`, message: `${file.name}: Already added.` });
         continue;
+      }
+
+      if (isHeic(file)) {
+        const jpeg = await toJpeg(file);
+        if (!jpeg) {
+          newErrors.push({
+            id: `${file.name}-${Date.now()}`,
+            message: `${file.name}: This browser cannot read HEIC photos. Save it as a JPG and add it again.`,
+          });
+          continue;
+        }
+        file = jpeg;
       }
 
       const result = validateFile(file, maxSizeMB);
@@ -152,7 +151,6 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
       const id = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const preview = URL.createObjectURL(file);
-      trackedUrls.current.add(preview);
 
       validFiles.push({
         id,
@@ -168,17 +166,18 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
     if (newErrors.length > 0) {
       setErrors(prev => [...prev, ...newErrors]);
-      setTimeout(() => setErrors([]), 5000);
+      setTimeout(() => setErrors([]), 8000);
     }
 
     if (validFiles.length > 0) {
+      if (!multi) value.forEach(f => URL.revokeObjectURL(f.preview));
       onChange(multi ? [...value, ...validFiles] : validFiles);
     }
   }, [value, onChange, maxFiles, maxSizeMB, multi, isDuplicate]);
 
   const removeFile = useCallback((id: string) => {
     const file = value.find(f => f.id === id);
-    if (file) revokeUrl(file.preview);
+    if (file) URL.revokeObjectURL(file.preview);
     const remaining = value.filter(f => f.id !== id);
     onChange(remaining);
 
@@ -191,7 +190,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         dropZoneRef.current?.focus();
       }
     });
-  }, [value, onChange, revokeUrl]);
+  }, [value, onChange]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -274,7 +273,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         </h3>
         <p className="text-gray-500 text-xs max-w-sm mx-auto mb-4">
           Drag & drop files here, or click to browse.
-          Supports images (JPG, PNG, WEBP), video (MP4, MOV, WEBM), and audio (MP3, WAV, M4A).
+          Supports images (JPG, PNG, WEBP), video (MP4, MOV, WEBM), and audio (MP3, WAV, M4A, OGG).
         </p>
         <p className="text-gray-600 text-[10px] font-mono">
           Max {maxFiles} file{maxFiles !== 1 ? 's' : ''}, {maxSizeMB}MB each

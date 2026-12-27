@@ -39,7 +39,8 @@ export function useGeolocation() {
       error => {
         let message = 'Unable to retrieve location';
         if (error.code === error.PERMISSION_DENIED) message = 'Location permission denied. Click the map to place a marker.';
-        else if (error.code === error.TIMEOUT) message = 'Location request timed out. Try again.';
+        else if (error.code === error.TIMEOUT) message = 'Location request timed out. Try again, or click the map.';
+        else if (error.code === error.POSITION_UNAVAILABLE) message = 'Your location is not available right now. Click the map to place a marker.';
         setState({ latitude: null, longitude: null, loading: false, error: message });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
