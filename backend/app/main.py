@@ -812,12 +812,17 @@ def link_phone(
 @app.get("/api/audit", response_model=List[AuditOut])
 def list_audit(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    action: Optional[str] = None,
+    target_table: Optional[str] = None,
+    user_id: Optional[uuid.UUID] = None,
+    record_id: Optional[uuid.UUID] = None,
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
     if current_user.role not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Admin access required")
-    return audit.list_audit(db, limit)
+    return audit.list_audit(db, limit, offset, action, target_table, user_id, record_id)
 
 
 # ── SLA configuration (Phase 4) ──────────────────────────────

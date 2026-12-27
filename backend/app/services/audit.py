@@ -5,6 +5,7 @@ Every action here is best-effort: a failing audit insert must never take
 down the primary operation it describes, so failures are logged and
 swallowed.
 """
+import uuid
 from typing import List, Optional
 
 import structlog
@@ -23,6 +24,14 @@ def record_audit(
     record_id: Optional[str] = None,
     details: Optional[dict] = None,
 ) -> None:
+    # record_id is a UUID column; a named record (a settings key) goes in details
+    # instead of making the whole insert fail.
+    if record_id is not None:
+        try:
+            uuid.UUID(str(record_id))
+        except ValueError:
+            details = {**(details or {}), "record_key": record_id}
+            record_id = None
     try:
         db.add(
             AuditLog(
@@ -39,10 +48,27 @@ def record_audit(
         logger.warning("audit_record_failed", action=action, error=str(e))
 
 
-def list_audit(db: Session, limit: int = 100) -> List[dict]:
+def list_audit(
+    db: Session,
+    limit: int = 100,
+    offset: int = 0,
+    action: Optional[str] = None,
+    target_table: Optional[str] = None,
+    user_id: Optional[uuid.UUID] = None,
+    record_id: Optional[uuid.UUID] = None,
+) -> List[dict]:
+    query = db.query(AuditLog)
+    for column, value in (
+        (AuditLog.action, action),
+        (AuditLog.target_table, target_table),
+        (AuditLog.user_id, user_id),
+        (AuditLog.record_id, record_id),
+    ):
+        if value is not None:
+            query = query.filter(column == value)
     rows = (
-        db.query(AuditLog)
-        .order_by(AuditLog.created_at.desc())
+        query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .offset(max(offset, 0))
         .limit(min(max(limit, 1), 500))
         .all()
     )
