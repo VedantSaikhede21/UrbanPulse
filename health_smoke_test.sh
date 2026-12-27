@@ -44,7 +44,7 @@ fi
 echo "4. Testing API endpoints..."
 
 # Test nearby tickets endpoint (public)
-if curl -sf "$BACKEND_URL/api/tickets/near?latitude=12.9715&longitude=77.5945&radius_meters=1000" | grep -q '\['; then
+if curl -sf "$BACKEND_URL/api/tickets/near?latitude=19.0330&longitude=73.0298&radius_meters=1000" | grep -q '\['; then
     echo "   ✅ /api/tickets/near responds"
 else
     echo "   ❌ /api/tickets/near failed"
