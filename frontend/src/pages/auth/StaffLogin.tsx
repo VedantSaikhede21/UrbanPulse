@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { signInWithPassword } from '../../lib/auth';
+import { friendlyAuthError, signInWithPassword } from '../../lib/auth';
+import { ResendConfirmation, SessionEndedNotice } from './parts';
 import { Button } from '../../components/ui/Button';
 import { AuthAlert, AuthLayout, AuthLink, PasswordField, TextField } from '../../components/layout/AuthLayout';
 
@@ -12,16 +13,19 @@ export default function StaffLogin() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [remember, setRemember] = useState(true);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
 
-    const { user, error } = await signInWithPassword(email, password);
+    const { user, error } = await signInWithPassword(email.trim(), password, remember);
 
     if (error || !user) {
-      setError(error ?? 'Login failed. Please verify credentials.');
+      setNeedsConfirmation(/not confirmed/i.test(error ?? ''));
+      setError(error ? friendlyAuthError(error) : 'Login failed. Please verify credentials.');
       setLoading(false);
       return;
     }
@@ -43,6 +47,7 @@ export default function StaffLogin() {
         </>
       }
     >
+      <SessionEndedNotice />
       <form onSubmit={handleLogin} noValidate={false}>
         <TextField
           id="staff-email"
@@ -69,6 +74,8 @@ export default function StaffLogin() {
             <input
               type="checkbox"
               name="remember"
+              checked={remember}
+              onChange={e => setRemember(e.target.checked)}
               className="w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-offset-0"
             />
             Keep me signed in
@@ -79,6 +86,7 @@ export default function StaffLogin() {
         {error && (
           <div className="mb-4">
             <AuthAlert variant="error" message={error} />
+            {needsConfirmation && <ResendConfirmation email={email.trim()} />}
           </div>
         )}
 

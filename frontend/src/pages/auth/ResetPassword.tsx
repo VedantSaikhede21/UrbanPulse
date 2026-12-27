@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { friendlyAuthError, passwordProblem, PASSWORD_HINT } from '../../lib/auth';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useToast } from '../../components/ui/Toast';
 import { Button } from '../../components/ui/Button';
@@ -50,8 +51,9 @@ export default function ResetPassword() {
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
-    if (password.length < 6) {
-      setError('Use at least 6 characters for your new password.');
+    const problem = passwordProblem(password);
+    if (problem) {
+      setError(problem);
       return;
     }
     if (password !== confirmPassword) {
@@ -63,12 +65,12 @@ export default function ResetPassword() {
     const { error: updateError } = await supabase.auth.updateUser({ password });
     setLoading(false);
     if (updateError) {
-      setError(updateError.message);
+      setError(friendlyAuthError(updateError.message));
       return;
     }
 
-    toast({ type: 'success', title: 'Password updated', message: 'You can now sign in with your new password.' });
-    navigate('/auth/staff-login', { replace: true });
+    toast({ type: 'success', title: 'Password updated', message: 'Your new password is saved.' });
+    navigate('/auth/post-login', { replace: true });
   }
 
   const expired = !checking && !ready;
@@ -84,8 +86,8 @@ export default function ResetPassword() {
           : 'Pick something you have not used on another service.'
       }
       footer={
-        <AuthLink to={expired ? '/auth/forgot-password' : '/auth/staff-login'}>
-          {expired ? 'Request a new link' : 'Back to Staff Login'}
+        <AuthLink to={expired ? '/auth/forgot-password' : '/auth/citizen-login'}>
+          {expired ? 'Request a new link' : 'Back to sign in'}
         </AuthLink>
       }
     >
@@ -114,8 +116,8 @@ export default function ResetPassword() {
             value={password}
             onChange={setPassword}
             autoComplete="new-password"
-            minLength={6}
-            hint="Minimum 6 characters."
+            minLength={8}
+            hint={PASSWORD_HINT}
             required
           />
           <PasswordField
@@ -124,7 +126,7 @@ export default function ResetPassword() {
             value={confirmPassword}
             onChange={setConfirmPassword}
             autoComplete="new-password"
-            minLength={6}
+            minLength={8}
             required
           />
 

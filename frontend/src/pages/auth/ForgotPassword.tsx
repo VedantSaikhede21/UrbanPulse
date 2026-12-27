@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { sendPasswordResetEmail } from '../../lib/auth';
+import { friendlyAuthError, sendPasswordResetEmail } from '../../lib/auth';
 import { Button } from '../../components/ui/Button';
 import { AuthAlert, AuthLayout, AuthLink, AuthSuccess, TextField } from '../../components/layout/AuthLayout';
 
@@ -15,10 +15,10 @@ export default function ForgotPassword() {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    const { error } = await sendPasswordResetEmail(email);
+    const { error } = await sendPasswordResetEmail(email.trim());
     setLoading(false);
     if (error) {
-      setError(error);
+      setError(friendlyAuthError(error));
     } else {
       setSuccess(true);
     }
@@ -31,12 +31,16 @@ export default function ForgotPassword() {
       title={success ? 'Check your email' : 'Reset your password'}
       subtitle={
         success
-          ? 'The reset link is on its way.'
-          : 'Enter your work email and we will send a one-time reset link.'
+          ? 'If that address has an account, the link is on its way.'
+          : 'Enter your account email and we will send a one-time reset link.'
       }
       footer={
         success ? (
-          <AuthLink to="/auth/staff-login">Back to Staff Login</AuthLink>
+          <>
+            <AuthLink to="/auth/citizen-login">Back to sign in</AuthLink>
+            <span className="mx-2 text-text-quaternary" aria-hidden="true">·</span>
+            <AuthLink to="/auth/staff-login">Staff Login</AuthLink>
+          </>
         ) : (
           <>
             Remember your password? <AuthLink to="/auth/staff-login">Staff Login</AuthLink>
@@ -47,7 +51,7 @@ export default function ForgotPassword() {
       }
     >
       {success ? (
-        <AuthSuccess title="Reset link sent">
+        <AuthSuccess title="Check your inbox">
           <p>
             Check <strong className="text-text-primary">{email}</strong> for the reset link. It expires in
             60 minutes — request a new one if it lapses.
@@ -57,11 +61,11 @@ export default function ForgotPassword() {
         <form onSubmit={handleSubmit}>
           <TextField
             id="reset-email"
-            label="Work email address"
+            label="Email address"
             type="email"
             value={email}
             onChange={setEmail}
-            placeholder="officer@municipality.gov.in"
+            placeholder="you@example.com"
             autoComplete="email"
             required
           />
