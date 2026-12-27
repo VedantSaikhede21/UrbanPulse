@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { Bars, Figures, LoadError, Notice, Page, Section, Spinner } from '../../components/ui/kit';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { plural } from '../../lib/time';
@@ -11,8 +11,8 @@ type Pulse = CityPulse & { score_explanation?: string };
 
 export const WardHealth: React.FC = () => {
   useDocumentTitle('My area');
-  const [wards, setWards] = useState<WardHealthRow[]>([]);
-  const [pulse, setPulse] = useState<Pulse | null>(null);
+  const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
+  const [pulse, setPulse] = useState<Pulse | null>(() => (lastAnswer<WardHealthRow[]>('/api/analytics/wards') && lastAnswer<Pulse>('/api/analytics/city-pulse')) ?? null);
   const [error, setError] = useState(false);
 
   const loadData = () => {

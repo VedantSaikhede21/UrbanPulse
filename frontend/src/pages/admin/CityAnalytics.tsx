@@ -3,16 +3,16 @@ import { WardLeaderboard } from '../../components/map/WardLeaderboard';
 import { Bars, Figures, LoadError, Notice, Page, RefreshError, Section, Spinner } from '../../components/ui/kit';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { countBy, statusRows } from '../../lib/counts';
-import { apiJson, isDone, isOpen, isOverdue, useLoad } from '../../lib/staff';
+import { isDone, isOpen, isOverdue, useLoad } from '../../lib/staff';
 import { plural } from '../../lib/time';
 import type { CityPulse, Ticket } from '../../lib/types';
 
 export const CityAnalytics: React.FC = () => {
   useDocumentTitle('City overview');
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, pulse] = await Promise.all([
-      apiJson<Ticket[]>('/api/tickets'),
-      apiJson<CityPulse>('/api/analytics/city-pulse'),
+      get<Ticket[]>('/api/tickets'),
+      get<CityPulse>('/api/analytics/city-pulse'),
     ]);
     return { tickets, pulse };
   });

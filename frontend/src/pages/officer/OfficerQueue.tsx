@@ -57,10 +57,10 @@ export const OfficerQueue: React.FC = () => {
   /** What the repair check said about reports closed during this visit. */
   const [results, setResults] = useState<StaffTicket[]>([]);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [me, queue] = await Promise.all([
-      apiJson<Me>('/api/me'),
-      apiJson<StaffTicket[]>('/api/officers/queue'),
+      get<Me>('/api/me'),
+      get<StaffTicket[]>('/api/officers/queue'),
     ]);
     return { me, queue: [...queue].sort(byUrgency), at: new Date() };
   }, 15_000);

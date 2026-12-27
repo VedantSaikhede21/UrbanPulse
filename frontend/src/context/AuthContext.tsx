@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { apiFetch } from '../lib/api';
+import { apiFetch, forgetAnswers } from '../lib/api';
 import { clearReturnTo, markSessionEnded } from '../lib/auth';
 import type { Me, UserRole } from '../lib/auth';
 
@@ -49,6 +49,31 @@ async function getJson<T>(path: string, options?: RequestInit): Promise<T> {
   if (res.status === 401) throw new Error('Your sign-in could not be verified. Sign out and sign in again.');
   if (!res.ok) throw new Error(UNREACHABLE);
   return res.json();
+}
+
+const PROFILE_KEY = 'urbanpulse.profile';
+
+/**
+ * Who this was a moment ago, so a reload opens the page without waiting for
+ * the server. It only picks which pages to show; the server checks each request.
+ */
+function savedProfile(userId: string): Profile | null {
+  try {
+    const saved: Profile | null = JSON.parse(sessionStorage.getItem(PROFILE_KEY) ?? 'null');
+    return saved?.me.id === userId ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveProfile(profile: Profile | null) {
+  try {
+    // Someone waiting for staff access may be let in at any time, so always ask.
+    if (profile && profile.me.officer_status !== 'pending') sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+    else sessionStorage.removeItem(PROFILE_KEY);
+  } catch {
+    // Without storage the next reload just waits for the server.
+  }
 }
 
 async function loadFromServer(user: User): Promise<Profile> {
@@ -105,17 +130,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setProfileError(null);
     try {
       const loaded = await loadFromServer(user);
-      if (userRef.current?.id === user.id) setProfile(loaded);
+      if (userRef.current?.id === user.id) {
+        setProfile(loaded);
+        saveProfile(loaded);
+      }
     } catch (error) {
       if (userRef.current?.id === user.id) setProfileError(error instanceof Error ? error.message : UNREACHABLE);
     }
   }, []);
 
   useEffect(() => {
-    setProfile(null);
+    forgetAnswers();
+    setProfile(userId ? savedProfile(userId) : null);
     setProfileError(null);
     if (userId) refreshProfile();
-  }, [userId, refreshProfile]);
+    else if (ready) saveProfile(null);
+  }, [userId, ready, refreshProfile]);
 
   const handleSignOut = async () => {
     leaving.current = true;

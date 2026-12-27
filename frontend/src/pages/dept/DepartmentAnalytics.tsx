@@ -3,7 +3,7 @@ import { WardLeaderboard } from '../../components/map/WardLeaderboard';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Bars, Figures, LoadError, Page, RefreshError, Section, Spinner } from '../../components/ui/kit';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, isDone, useLoad } from '../../lib/staff';
+import { isDone, useLoad } from '../../lib/staff';
 import { countBy, statusRows } from '../../lib/counts';
 import type { Ticket, Ward } from '../../lib/types';
 
@@ -11,10 +11,10 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 
 export const DepartmentAnalytics: React.FC = () => {
   useDocumentTitle('Performance');
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, wards] = await Promise.all([
-      apiJson<Ticket[]>('/api/tickets'),
-      apiJson<Ward[]>('/api/analytics/wards'),
+      get<Ticket[]>('/api/tickets'),
+      get<Ward[]>('/api/analytics/wards'),
     ]);
     return { tickets, wards };
   });

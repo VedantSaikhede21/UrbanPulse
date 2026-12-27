@@ -4,7 +4,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
-  ROLE_LABELS, apiJson, byUrgency, isDone, isOverdue, priorityLevel, shortId, useLoad,
+  ROLE_LABELS, byUrgency, isDone, isOverdue, priorityLevel, shortId, useLoad,
   type Me, type StaffTicket,
 } from '../../lib/staff';
 import { plural } from '../../lib/time';
@@ -16,11 +16,11 @@ export const OfficerProfile: React.FC = () => {
   useDocumentTitle('My record');
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [me, officers, tickets] = await Promise.all([
-      apiJson<Me>('/api/me'),
-      apiJson<Officer[]>('/api/officers'),
-      apiJson<StaffTicket[]>('/api/tickets'),
+      get<Me>('/api/me'),
+      get<Officer[]>('/api/officers'),
+      get<StaffTicket[]>('/api/tickets'),
     ]);
     return { me, officers, mine: tickets.filter(t => t.assigned_officer_id === me.id) };
   });

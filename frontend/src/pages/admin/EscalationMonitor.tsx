@@ -7,7 +7,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/ui/Tabs';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import {
-  apiJson, formatDateTime, isDone, isOverdue, priorityLevel, shortId, useLoad,
+  formatDateTime, isDone, isOverdue, priorityLevel, shortId, useLoad,
   type Me, type Routing, type StaffTicket,
 } from '../../lib/staff';
 import type { Officer } from '../../lib/types';
@@ -45,12 +45,12 @@ const LateReports: React.FC = () => {
   const [view, setView] = useState<View>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [shown, setShown] = useState(20);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [me, tickets, officers, routing] = await Promise.all([
-      apiJson<Me>('/api/me'),
-      apiJson<StaffTicket[]>('/api/tickets'),
-      apiJson<Officer[]>('/api/officers'),
-      apiJson<Routing>('/api/routing').catch(() => null),
+      get<Me>('/api/me'),
+      get<StaffTicket[]>('/api/tickets'),
+      get<Officer[]>('/api/officers'),
+      get<Routing>('/api/routing').catch(() => null),
     ]);
     return { me, tickets, officers, routing, now: Date.now() };
   }, 30_000);

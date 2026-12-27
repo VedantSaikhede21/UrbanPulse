@@ -9,7 +9,7 @@ import { plural, timeAgo } from '../../lib/time';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useAuth } from '../../context/AuthContext';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
 import { BaseMap } from '../../components/map/BaseMap';
@@ -33,21 +33,30 @@ interface PublicTicket {
   created_at?: string | null;
 }
 
+/** When this tab last received the feed, for the map's own "updated" label. */
+let lastLoadedAt: string | null = null;
+
+/** The newest reports that can be drawn. */
+const mapReports = (all: PublicTicket[]) => all
+  .filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
+  .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+  .slice(0, MAX_MARKERS);
+
 export const PublicMap: React.FC = () => {
   useDocumentTitle('City map');
   // Signed-in visitors get a shortcut to their own reports, but the map itself
   // always renders the whole city.
   const { user, role } = useAuth();
-  const [tickets, setTickets] = useState<PublicTicket[]>([]);
-  const [wards, setWards] = useState<WardHealthRow[]>([]);
-  const [pulse, setPulse] = useState<(CityPulse & { score_explanation?: string }) | null>(null);
-  const [summary, setSummary] = useState<{ open: number; fixed: number } | null>(null);
+  const [tickets, setTickets] = useState<PublicTicket[]>(() => mapReports(lastAnswer(CITY_TICKETS_NEAR_URL) ?? []));
+  const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
+  const [pulse, setPulse] = useState<(CityPulse & { score_explanation?: string }) | null>(() => lastAnswer('/api/analytics/city-pulse') ?? null);
+  const [summary, setSummary] = useState<{ open: number; fixed: number } | null>(() => lastAnswer('/api/analytics/summary') ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(() => (lastAnswer(CITY_TICKETS_NEAR_URL) ? lastLoadedAt : null));
   // Ticks every 30s so the freshness label does not silently go stale.
   const [, setTick] = useState(0);
 
@@ -69,13 +78,9 @@ export const PublicMap: React.FC = () => {
       setWards(wardsData);
       setPulse(pulseData);
       setSummary(summaryData);
-      setTickets(
-        (ticketsData as PublicTicket[])
-          .filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
-          .sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
-          .slice(0, MAX_MARKERS)
-      );
-      setUpdatedAt(new Date().toISOString());
+      setTickets(mapReports(ticketsData));
+      lastLoadedAt = new Date().toISOString();
+      setUpdatedAt(lastLoadedAt);
       setError(null);
     } catch {
       // Never surface a raw status code or a network string to a citizen.

@@ -1,6 +1,6 @@
 /** Requests, loading state and ticket rules shared by the staff pages. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch, apiUrl } from './api';
+import { apiFetch, apiUrl, forgetAnswers, lastAnswer } from './api';
 import { supabase } from './supabase';
 import { isOpenStatus, isResolvedStatus } from './ticketStatus';
 import type { Officer, Ticket } from './types';
@@ -54,11 +54,33 @@ export async function apiJsonSlow<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(90_000),
   });
+  forgetAnswers();
   return readBody<T>(res);
 }
 
-/** Loads once, reloads on demand, and keeps the old data on screen while it does. */
-export function useLoad<T>(loader: () => Promise<T>, refreshMs?: number) {
+type Get = <R>(path: string) => Promise<R>;
+
+/** Runs the loader on the answers this tab already has. Null if any is missing. */
+async function fromLastAnswers<T>(loader: (get: Get) => Promise<T>): Promise<T | null> {
+  let missing = false;
+  const get: Get = async <R>(path: string) => {
+    const known = lastAnswer<R>(path);
+    if (known === undefined) {
+      missing = true;
+      throw new Error('not loaded yet');
+    }
+    return known;
+  };
+  const result = await loader(get).catch(() => null);
+  return missing ? null : result;
+}
+
+/**
+ * Loads once, reloads on demand, and keeps the old data on screen while it does.
+ * The loader must read through the `get` it is given, so that a page made of
+ * answers we already have can open without waiting.
+ */
+export function useLoad<T>(loader: (get: Get) => Promise<T>, refreshMs?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loaderRef = useRef(loader);
@@ -68,13 +90,21 @@ export function useLoad<T>(loader: () => Promise<T>, refreshMs?: number) {
   const reload = useCallback(async () => {
     const run = ++latest.current;
     try {
-      const next = await loaderRef.current();
+      const next = await loaderRef.current(apiJson);
       if (run !== latest.current) return; // a newer request has the floor
       setData(next);
       setError(null);
     } catch (err) {
       if (run === latest.current) setError(err instanceof Error ? err.message : 'Could not load.');
     }
+  }, []);
+
+  useEffect(() => {
+    let left = false;
+    fromLastAnswers(loaderRef.current).then(known => {
+      if (known !== null && !left) setData(current => current ?? known);
+    });
+    return () => { left = true; };
   }, []);
 
   useEffect(() => {
