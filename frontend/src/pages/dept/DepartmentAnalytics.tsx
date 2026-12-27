@@ -24,7 +24,7 @@ const SEVERITY_LABELS: Record<string, string> = {
 
 function uhsColor(score: number): string {
   if (score >= 80) return 'bg-status-resolved';
-  if (score >= 60) return 'bg-status-progress';
+  if (score >= 50) return 'bg-status-progress'; // below 50 the server calls a ward critical
   return 'bg-status-escalated';
 }
 
@@ -101,7 +101,7 @@ export const DepartmentAnalytics: React.FC = () => {
       <div className="border-b border-border-default pb-6">
         <h1 className="text-2xl font-serif italic font-bold">Department Analytics</h1>
         <p className="text-text-tertiary text-xs mt-1">
-          Category breakdown, severity distribution, status overview, and ward UHS scores.
+          All tickets you can see, over all time, by category, severity and status. Ward scores are city-wide.
         </p>
       </div>
 
@@ -256,7 +256,7 @@ export const DepartmentAnalytics: React.FC = () => {
                         />
                       </div>
                     </div>
-                    <Badge type="priority" value={ward.uhs_score >= 80 ? 'low' : ward.uhs_score >= 60 ? 'medium' : 'high'} />
+                    <Badge type="status" value={ward.uhs_score >= 80 ? 'healthy' : ward.uhs_score >= 50 ? 'moderate' : 'critical'} />
                   </div>
                 ))}
               </div>
