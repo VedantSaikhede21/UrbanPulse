@@ -23,7 +23,7 @@ from app.db.models import Officer, Ticket
 from app.db.session import SessionLocal
 
 DEMO_OFFICER = "officer@urbanpulse.demo"
-DEMO_PASSWORD = os.environ.get("QA_DEMO_PASSWORD", "UrbanPulse@2026")
+DEMO_PASSWORD = os.environ.get("QA_DEMO_PASSWORD") or sys.exit("Set QA_DEMO_PASSWORD first.")
 
 
 def main():

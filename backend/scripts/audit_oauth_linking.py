@@ -27,13 +27,15 @@ DEMO = {
     "super_admin": "superadmin@urbanpulse.demo",
 }
 
+DEMO_PASSWORD = os.environ.get("QA_DEMO_PASSWORD") or sys.exit("Set QA_DEMO_PASSWORD first.")
+
 
 def auth_uuid(email: str):
     """Resolve a demo email to its auth.users UUID via the password grant."""
     r = httpx.post(
         f"{settings.SUPABASE_URL.rstrip('/')}/auth/v1/token?grant_type=password",
         headers={"apikey": settings.SUPABASE_ANON_KEY, "Content-Type": "application/json"},
-        json={"email": email, "password": os.environ.get("QA_DEMO_PASSWORD", "UrbanPulse@2026")},
+        json={"email": email, "password": DEMO_PASSWORD},
         timeout=30,
     )
     if r.status_code != 200:
