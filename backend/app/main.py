@@ -6,6 +6,7 @@ import uuid
 from typing import List, Literal, Optional
 
 from fastapi import FastAPI, Depends, Header, HTTPException, UploadFile, File, Request, Query, BackgroundTasks
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -139,6 +140,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    max_age=7200,  # the browser asks permission again only every two hours
 )
 
 
@@ -300,9 +302,9 @@ async def upload_file(
     # Save the validated bytes through the configured backend. The
     # returned key is what gets stored in the database; main.py
     # never sees a real URL — that is the storage backend's job.
-    key = storage.save_bytes(content, ext, content_type, prefix="uploads")
+    key = await run_in_threadpool(storage.save_bytes, content, ext, content_type, prefix="uploads")
     return {
-        "url": storage.public_url(key),
+        "url": await run_in_threadpool(storage.public_url, key),
         "key": key,
         "latitude": gps[0] if gps else None,
         "longitude": gps[1] if gps else None,
@@ -344,8 +346,8 @@ async def upload_closure_media(
 
     content, ext, content_type = await read_validated_upload(file)
     storage = get_storage()
-    key = storage.save_bytes(content, ext, content_type, prefix=f"closures/{ticket_id}")
-    url = storage.public_url(key)
+    key = await run_in_threadpool(storage.save_bytes, content, ext, content_type, prefix=f"closures/{ticket_id}")
+    url = await run_in_threadpool(storage.public_url, key)
     return {"closure_media_url": key, "url": url, "media_url": url, "key": key}
 
 
@@ -776,56 +778,61 @@ async def process_ticket_sse(
     Ends with 'Complete', with an error, or, if triage is still going after
     STREAM_SECONDS, with status 'waiting' so the browser reconnects.
     """
-    tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
+    await run_in_threadpool(tickets.get_ticket, db, ticket_id, current_user.role, current_user.id)
+
+    # The reads run in a thread, so one open stream does not hold up everyone else.
+    def read_state():
+        with SessionLocal() as session:
+            return session.query(Ticket.processing_state).filter(Ticket.id == ticket_id).scalar()
+
+    def read_progress():
+        with SessionLocal() as session:
+            # Read the state before the rows, so a finished run is complete.
+            ticket = session.query(Ticket).filter(Ticket.id == ticket_id).first()
+            return ticket, agent_logs.list_trace(session, ticket_id) if ticket else []
 
     async def event_stream():
         yield ": open\n\n"
-        with SessionLocal() as session:
-            state = session.query(Ticket.processing_state).filter(Ticket.id == ticket_id).scalar()
-            if state == "pending":
-                await queue.enqueue_triage(ticket_id)
+        if await run_in_threadpool(read_state) == "pending":
+            await queue.enqueue_triage(ticket_id)
 
-            sent: set[str] = set()
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + STREAM_SECONDS
-            while True:
-                session.rollback()  # start a fresh read
-                ticket = session.query(Ticket).filter(Ticket.id == ticket_id).first()
-                if ticket is None:
-                    yield _sse({"agent": "Pipeline", "node": "END", "status": "error",
-                                "reasoning": "This report no longer exists."})
-                    return
-                # Read the state before the rows, so a finished run is complete.
-                state = ticket.processing_state
-                for entry in agent_logs.list_trace(session, ticket_id):
-                    if entry["id"] not in sent:
-                        sent.add(entry["id"])
-                        yield _sse({
-                            "id": entry["id"],
-                            "agent": entry["agent"], "action": entry["action"],
-                            "reasoning": entry["reasoning"], "node": entry["node"],
-                            "status": "done",
-                        })
-                if state == "completed":
+        sent: set[str] = set()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + STREAM_SECONDS
+        while True:
+            ticket, trace = await run_in_threadpool(read_progress)
+            if ticket is None:
+                yield _sse({"agent": "Pipeline", "node": "END", "status": "error",
+                            "reasoning": "This report no longer exists."})
+                return
+            for entry in trace:
+                if entry["id"] not in sent:
+                    sent.add(entry["id"])
                     yield _sse({
-                        "agent": "Pipeline", "action": "Complete", "node": "END", "status": "done",
-                        "result": {
-                            "category": ticket.category,
-                            "severity": ticket.severity,
-                            "priority_score": ticket.priority_score,
-                            "status": ticket.status,
-                        },
+                        "id": entry["id"],
+                        "agent": entry["agent"], "action": entry["action"],
+                        "reasoning": entry["reasoning"], "node": entry["node"],
+                        "status": "done",
                     })
-                    return
-                if state == "failed":
-                    yield _sse({"agent": "Pipeline", "action": "Failed", "node": "END", "status": "error",
-                                "reasoning": "We could not finish sorting this report. It is saved; you can try again."})
-                    return
-                if loop.time() >= deadline:
-                    yield _sse({"agent": "Pipeline", "action": "Still working", "node": "WAIT", "status": "waiting"})
-                    return
-                session.rollback()  # do not hold a connection while waiting
-                await asyncio.sleep(0.5)
+            if ticket.processing_state == "completed":
+                yield _sse({
+                    "agent": "Pipeline", "action": "Complete", "node": "END", "status": "done",
+                    "result": {
+                        "category": ticket.category,
+                        "severity": ticket.severity,
+                        "priority_score": ticket.priority_score,
+                        "status": ticket.status,
+                    },
+                })
+                return
+            if ticket.processing_state == "failed":
+                yield _sse({"agent": "Pipeline", "action": "Failed", "node": "END", "status": "error",
+                            "reasoning": "We could not finish sorting this report. It is saved; you can try again."})
+                return
+            if loop.time() >= deadline:
+                yield _sse({"agent": "Pipeline", "action": "Still working", "node": "WAIT", "status": "waiting"})
+                return
+            await asyncio.sleep(0.5)
 
     return StreamingResponse(
         event_stream(),

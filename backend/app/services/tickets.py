@@ -56,6 +56,15 @@ def _resolve_media_url(stored: Optional[str]) -> Optional[str]:
         return stored
 
 
+def _prepare_media(rows: List[Ticket]) -> None:
+    stored = [v for t in rows for v in (t.original_media_url, t.closure_media_url, t.voice_note_url) if v]
+    try:
+        get_storage().prepare_urls([k for k in map(stored_key, stored) if k])
+    except Exception as e:
+        # Each link is then signed on its own.
+        logger.warning("media_links_not_prepared", error=str(e))
+
+
 def serialize_ticket(t: Ticket) -> dict:
     return {
         "id": str(t.id),
@@ -111,7 +120,9 @@ def _page(query, limit: Optional[int], offset: int) -> List[dict]:
         query = query.offset(offset)
     if limit:
         query = query.limit(limit)
-    return [serialize_ticket(t) for t in query.all()]
+    rows = query.all()
+    _prepare_media(rows)
+    return [serialize_ticket(t) for t in rows]
 
 
 def list_tickets(

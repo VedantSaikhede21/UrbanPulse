@@ -4,6 +4,8 @@ from typing import Optional
 import jwt
 from fastapi import Depends, Header, HTTPException
 from jwt import PyJWKClient
+from sqlalchemy import cast, literal, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -151,12 +153,21 @@ def _resolve_user(
 
     # The officers table is the only source of staff roles. user_metadata is
     # editable by the user, so it never grants anything.
-    officer = db.query(Officer).filter(Officer.id == user_id).first()
+    # Both possible rows come in one query, because this runs on every request
+    # and the database can be far away.
+    person = select(cast(literal(user_id), PG_UUID(as_uuid=True)).label("id")).subquery()
+    officer, citizen = (
+        db.query(Officer, Citizen)
+        .select_from(person)
+        .outerjoin(Officer, Officer.id == person.c.id)
+        .outerjoin(Citizen, Citizen.id == person.c.id)
+        .one()
+    )
     if officer and officer.is_active:
         return AuthUser(id=user_id, role=officer.role, email=email, phone=phone, name=officer.name)
 
     try:
-        citizen = _get_or_create_citizen(db, user_id, email, user_metadata)
+        citizen = citizen or _get_or_create_citizen(db, user_id, email, user_metadata)
     except IntegrityError:
         raise HTTPException(status_code=401, detail="This email is already used by another account")
     name = citizen.name if citizen else "Unknown User"

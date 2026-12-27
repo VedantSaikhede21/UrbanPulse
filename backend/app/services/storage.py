@@ -81,6 +81,9 @@ class Storage(ABC):
         """
         ...
 
+    def prepare_urls(self, keys: list[str]) -> None:
+        """Get ready to answer public_url for all these keys. Optional."""
+
     @abstractmethod
     def delete(self, key: str) -> None:
         """Best-effort delete. Missing keys are not an error."""
@@ -252,12 +255,26 @@ class SupabaseStorage(Storage):
         if link and now < renew_at:
             return link
         link = self._sign(key)
-        if link:
-            if len(self._links) >= self.MAX_CACHED_LINKS:
-                self._links.clear()
-            # Half the lifetime, so a page left open still has working photos.
-            self._links[key] = (link, now + self.SIGNED_URL_TTL_SECONDS / 2)
+        self._keep(key, link, now)
         return link
+
+    def prepare_urls(self, keys: list[str]) -> None:
+        """Sign every link we do not hold yet in one request."""
+        now = time.monotonic()
+        missing = [k for k in dict.fromkeys(keys) if self._links.get(k, ("", 0.0))[1] <= now]
+        if len(missing) < 2:
+            return
+        for item in self._bucket_handle.create_signed_urls(missing, self.SIGNED_URL_TTL_SECONDS):
+            if not item.get("error"):
+                self._keep(item.get("path"), item.get("signedURL"), now)
+
+    def _keep(self, key: Optional[str], link: Optional[str], now: float) -> None:
+        if not key or not link:
+            return
+        if len(self._links) >= self.MAX_CACHED_LINKS:
+            self._links.clear()
+        # Half the lifetime, so a page left open still has working photos.
+        self._links[key] = (link, now + self.SIGNED_URL_TTL_SECONDS / 2)
 
     def _sign(self, key: str) -> str:
         # create_signed_url returns the URL and (in newer client

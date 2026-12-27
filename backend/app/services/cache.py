@@ -31,6 +31,7 @@ import json
 from typing import Any, Awaitable, Callable, Optional
 
 import structlog
+from fastapi.concurrency import run_in_threadpool
 from redis import Redis as SyncRedis
 from redis import from_url as sync_from_url
 from redis.asyncio import Redis, from_url
@@ -80,6 +81,13 @@ def _get_sync_redis() -> Optional[SyncRedis]:
     return _sync_redis
 
 
+async def _load(loader: Callable[[], Awaitable[Any] | Any]) -> Any:
+    """Run the loader in a thread: a database query on the event loop would make
+    every other request wait its turn."""
+    result = await run_in_threadpool(loader)
+    return await result if hasattr(result, "__await__") else result
+
+
 async def get_or_set(
     key: str,
     ttl_seconds: int,
@@ -97,9 +105,7 @@ async def get_or_set(
     if redis is None or ttl_seconds <= 0:
         # No cache configured or explicit "always reload" — just
         # call the loader. Two callers, one path.
-        result = loader()
-        if hasattr(result, "__await__"):
-            result = await result  # type: ignore[func-returns-value]
+        result = await _load(loader)
         return result
 
     try:
@@ -119,9 +125,7 @@ async def get_or_set(
             # than failing the request.
             logger.warning("cache_decode_failed", key=key)
 
-    result = loader()
-    if hasattr(result, "__await__"):
-        result = await result  # type: ignore[func-returns-value]
+    result = await _load(loader)
 
     try:
         await redis.set(key, json.dumps(result), ex=ttl_seconds)
