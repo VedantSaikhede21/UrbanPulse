@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
@@ -9,6 +10,7 @@ from langgraph.graph import StateGraph, END
 from sqlalchemy import text, func
 
 from app.services.evidence import load_media
+from app.services.routing import CATEGORIES, DEFAULT_ROUTING
 
 # A hung call would otherwise hold a ticket in "processing" indefinitely.
 GEMINI_TIMEOUT_MS = 30_000
@@ -80,9 +82,57 @@ def _record_gemini_success() -> None:
 def _parse_json_response(raw: str, fallback: dict) -> dict:
     try:
         cleaned = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else fallback
     except Exception:
         return fallback
+
+
+def _one_of(value: Any, allowed) -> Optional[str]:
+    """Match a model or client value against the allowed spellings."""
+    if not isinstance(value, str):
+        return None
+    wanted = value.strip().lower()
+    return next((a for a in allowed if a.lower() == wanted), None)
+
+
+# Used only when the resident picked no category and no model answered.
+# Hindi and Marathi appear in Devanagari and as typed in Latin letters.
+CATEGORY_KEYWORDS: Dict[str, tuple] = {
+    "Water Leak": (
+        "water", "leak", "pipe", "pipeline", "burst", "sewage", "drain",
+        "paani", "pani", "पानी", "पाणी", "गळती", "रिसाव", "पाइप", "नाली", "गटार",
+    ),
+    "Garbage & Sanitation": (
+        "garbage", "trash", "waste", "rubbish", "litter", "dustbin", "dump", "smell", "sanitation",
+        "kachra", "kachara", "kooda", "कचरा", "कूड़ा", "घाण", "गंदगी", "दुर्गंध",
+    ),
+    "Streetlight & Electrical": (
+        "streetlight", "street light", "light", "lamp", "electric", "electricity", "wire", "transformer",
+        "bijli", "batti", "बिजली", "बत्ती", "वीज", "दिवा", "दिवे", "तार",
+    ),
+    "Roads & Potholes": (
+        "pothole", "road", "tar", "asphalt", "footpath", "pavement", "speed breaker",
+        "gaddha", "khadda", "sadak", "rasta", "गड्ढा", "गड्ढे", "खड्डा", "खड्डे", "सड़क", "रस्ता",
+    ),
+    "Signage & Hazards": (
+        "sign", "signboard", "signal", "hazard", "manhole", "fallen tree", "barricade",
+        "साइनबोर्ड", "संकेत", "फलक", "मैनहोल", "पेड़", "झाड",
+    ),
+}
+UNMATCHED_CATEGORY = "Signage & Hazards"
+
+
+def _keyword_category(description: str) -> Optional[str]:
+    """Return the category whose words appear most in the description."""
+    words = " " + " ".join(re.split(r"[\s.,;:!?()\"'।/-]+", description.lower())) + " "
+
+    def hits(keywords) -> int:
+        # English plurals count; a word inside a longer word does not.
+        return sum(1 for k in keywords if f" {k} " in words or f" {k}s " in words)
+
+    best = max(CATEGORY_KEYWORDS, key=lambda c: hits(CATEGORY_KEYWORDS[c]))
+    return best if hits(CATEGORY_KEYWORDS[best]) else None
 
 
 def _ask_gemini(prompt: str, fallback: str) -> str:
@@ -250,6 +300,8 @@ CATEGORY_TO_DEPT = {
     "Signage & Hazards": "Roads",
 }
 
+SEVERITIES = ("low", "medium", "high")
+
 SEVERITY_UHS_PENALTY = {"low": 1.0, "medium": 2.0, "high": 3.5}
 
 
@@ -318,8 +370,8 @@ def cx_agent(state: TicketState) -> Dict[str, Any]:
 A citizen submitted this complaint text: "{text}"
 Summarise the issue in one clear English sentence, suitable for municipal records.
 Return ONLY the summary sentence.""",
-        fallback="Citizen complaint received and parsed for further triage.",
-    )
+        fallback="",
+    ) or "AI was not available. The report is kept exactly as written."
 
     logs = state.trace_logs + [{
         "agent": "CX Agent",
@@ -340,36 +392,46 @@ def vision_agent(state: TicketState) -> Dict[str, Any]:
 Analyse the attached photo (if provided) and this complaint description: "{text}"
 
 Respond with ONLY valid JSON matching this schema:
-{{"category": "<one of: Roads & Potholes | Water Leak | Garbage & Sanitation | Streetlight & Electrical | Signage & Hazards>", "severity": "<one of: low | medium | high>", "reasoning": "<one sentence explaining what you see>"}}"""
+{{"category": "<one of: {' | '.join(CATEGORIES)}>", "severity": "<one of: low | medium | high>", "reasoning": "<one sentence explaining what you see>"}}"""
 
-    if image_url:
-        raw = _ask_gemini_with_images(
-            prompt,
-            [image_url],
-            fallback='{"category": "Roads & Potholes", "severity": "medium", "reasoning": "Image analysis unavailable — classified from description."}',
-        )
+    raw = _ask_gemini_with_images(prompt, [image_url], fallback="") if image_url else ""
+    source = "photo and description"
+    if not raw:
+        raw = _ask_gemini(prompt + "\n(No image attached — classify from description only.)", fallback="")
+        source = "description only"
+
+    parsed = _parse_json_response(raw, {})
+    category = _one_of(parsed.get("category"), CATEGORIES)
+    severity = _one_of(parsed.get("severity"), SEVERITIES)
+
+    own_category = _one_of(state.category, CATEGORIES)
+    own_severity = _one_of(state.severity, SEVERITIES)
+    if category:
+        action = f"Classified from {source}"
+        reasoning = str(parsed.get("reasoning") or f"AI classified this as {category}.")
     else:
-        raw = _ask_gemini(
-            prompt + "\n(No image attached — classify from description only.)",
-            fallback='{"category": "Roads & Potholes", "severity": "medium", "reasoning": "No image provided — classified from text description."}',
-        )
-
-    parsed = _parse_json_response(raw, {
-        "category": "Roads & Potholes",
-        "severity": "medium",
-        "reasoning": raw,
-    })
+        action = "Keeping the reported category (no AI answer)"
+        why = "AI gave an answer that could not be used." if raw else "AI was not available."
+        if own_category:
+            category = own_category
+            reasoning = f"{why} Kept the category you chose: {category}."
+        else:
+            matched = _keyword_category(text)
+            category = matched or UNMATCHED_CATEGORY
+            action = "Sorting by keywords (no AI answer)"
+            reasoning = (
+                f"{why} Filed under {category} from words in the description."
+                if matched else
+                f"{why} No keyword matched, so it is filed under {category} for staff to check."
+            )
+    severity = severity or own_severity or "medium"
 
     logs = state.trace_logs + [{
         "agent": "Vision Agent",
-        "action": "Classifying category and severity from photo",
-        "reasoning": parsed.get("reasoning", raw),
+        "action": action,
+        "reasoning": reasoning,
     }]
-    return {
-        "category": parsed.get("category", "Roads & Potholes"),
-        "severity": parsed.get("severity", "medium"),
-        "trace_logs": logs,
-    }
+    return {"category": category, "severity": severity, "trace_logs": logs}
 
 
 def trust_fraud_agent(state: TicketState) -> Dict[str, Any]:
@@ -486,18 +548,24 @@ def priority_agent(state: TicketState) -> Dict[str, Any]:
     if state.latitude and state.longitude:
         loc_context = f" Location: ({state.latitude}, {state.longitude}). Consider proximity to schools, hospitals, and main roads."
 
-    reasoning = _ask_gemini(
+    answer = _ask_gemini(
         f"""You are the Priority Agent for a municipal AI system.
 A "{state.category}" complaint with severity "{severity}" has been filed.{loc_context}
 {"This is a duplicate report — community impact is elevated." if state.is_duplicate else ""}
 Assign a priority level (1=Low, 2=Medium, 3=High) and explain why in one sentence.
 Return ONLY JSON: {{"score": <int>, "reason": "<string>"}}""",
-        fallback=f'{{"score": {score}, "reason": "Priority assigned based on severity ({severity}) and community impact."}}',
+        fallback="",
     )
 
-    parsed = _parse_json_response(reasoning, {"score": score, "reason": reasoning})
-    score = int(parsed.get("score", score))
-    reason = parsed.get("reason", reasoning)
+    parsed = _parse_json_response(answer, {})
+    model_score = parsed.get("score")
+    if type(model_score) is int and 1 <= model_score <= 3:
+        score = model_score
+        reason = str(parsed.get("reason") or f"AI set priority {score}.")
+    else:
+        why = "AI gave an answer that could not be used." if answer else "AI was not available."
+        boost = " and raised because others reported it too" if state.is_duplicate else ""
+        reason = f"{why} Priority {score} set from {severity} severity{boost}."
 
     logs = state.trace_logs + [{
         "agent": "Priority Agent",
