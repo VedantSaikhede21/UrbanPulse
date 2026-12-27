@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect, createContext } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { EmptyState } from './EmptyState';
 import { Skeleton } from './Skeleton';
@@ -15,21 +15,7 @@ export interface Column<T> {
   className?: string;
 }
 
-type SortDirection = 'asc' | 'desc' | null;
-
-interface TableContextValue {
-  sortKey: string | null;
-  sortDirection: SortDirection;
-  onSort: (key: string) => void;
-  selectedRows: Set<string>;
-  onRowSelect: (id: string, selected: boolean) => void;
-  onSelectAll: (selected: boolean) => void;
-  striped: boolean;
-  hoverable: boolean;
-  selectable: boolean;
-}
-
-const TableContext = createContext<TableContextValue | null>(null);
+type Sort = { key: string; direction: 'asc' | 'desc' } | null;
 
 export interface TableProps<T> {
   columns: Column<T>[];
@@ -47,21 +33,20 @@ export interface TableProps<T> {
   loading?: boolean;
   loadingRows?: number;
   className?: string;
+  /** Rows per page; leave out to show everything. */
+  pageSize?: number;
+  onRowClick?: (row: T) => void;
 }
 
-function getSortValue<T>(column: Column<T>, row: T): string {
-  if (column.sortValue) {
-    const val = column.sortValue(row);
-    return val == null ? '' : String(val);
-  }
-  const accessorVal = column.accessor(row);
-  if (typeof accessorVal === 'string') return accessorVal;
-  if (typeof accessorVal === 'number') return String(accessorVal);
-  if (accessorVal instanceof Date) return accessorVal.toISOString();
-  if (Array.isArray(accessorVal)) return accessorVal.map(String).join(',');
-  if (accessorVal == null) return '';
-  return String(accessorVal);
+function compareValues(a: unknown, b: unknown): number {
+  const x = a instanceof Date ? a.getTime() : a;
+  const y = b instanceof Date ? b.getTime() : b;
+  if (typeof x === 'number' && typeof y === 'number') return x - y;
+  return String(x).localeCompare(String(y), undefined, { numeric: true });
 }
+
+const alignClass = (align?: string) =>
+  align === 'center' ? 'text-center' : align === 'right' ? 'text-right' : 'text-left';
 
 export function Table<T>({
   columns,
@@ -75,241 +60,169 @@ export function Table<T>({
   loading = false,
   loadingRows = 5,
   className = '',
+  pageSize,
+  onRowClick,
 }: TableProps<T>) {
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>(null);
-  const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  const [sort, setSort] = useState<Sort>(null);
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const handleSort = useCallback((key: string) => {
-    const column = columns.find(c => c.key === key);
-    if (!column?.sortable) return;
-
-    setSortKey(prevKey => {
-      setSortDirection(prevDir => {
-        if (prevKey === key) {
-          if (prevDir === 'asc') return 'desc';
-          if (prevDir === 'desc') return null;
-          return 'asc';
-        }
-        return 'asc';
-      });
-      return prevKey === key && sortDirection === 'desc' ? null : key;
+  const toggleSort = (key: string) => {
+    setSort(prev => {
+      if (prev?.key !== key) return { key, direction: 'asc' };
+      return prev.direction === 'asc' ? { key, direction: 'desc' } : null;
     });
-  }, [columns, sortKey, sortDirection]);
+    setPage(0);
+  };
 
-  const sortedData = useMemo(() => {
-    if (!sortKey || !sortDirection) return data;
-    const column = columns.find(c => c.key === sortKey);
-    if (!column?.sortable) return data;
-
+  const sorted = useMemo(() => {
+    const column = sort && columns.find(c => c.key === sort.key);
+    if (!sort || !column) return data;
+    const value = column.sortValue ?? ((row: T) => {
+      const cell = column.accessor(row);
+      return typeof cell === 'string' || typeof cell === 'number' ? cell : null;
+    });
     return [...data].sort((a, b) => {
-      const aStr = getSortValue(column, a);
-      const bStr = getSortValue(column, b);
-      const comparison = aStr.localeCompare(bStr, undefined, { numeric: true });
-      return sortDirection === 'asc' ? comparison : -comparison;
+      const x = value(a);
+      const y = value(b);
+      // Blanks stay at the bottom in both directions.
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+      return sort.direction === 'asc' ? compareValues(x, y) : -compareValues(x, y);
     });
-  }, [data, sortKey, sortDirection, columns]);
+  }, [data, sort, columns]);
 
-  const handleRowSelect = useCallback((id: string, selected: boolean) => {
-    setSelectedRows(prev => {
-      const next = new Set(prev);
-      if (selected) next.add(id);
-      else next.delete(id);
-      onSelectionChange?.(Array.from(next));
-      return next;
-    });
-  }, [onSelectionChange]);
+  const pages = pageSize ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
+  // Filtering can leave the remembered page past the end.
+  const current = Math.min(page, pages - 1);
+  const rows = pageSize ? sorted.slice(current * pageSize, (current + 1) * pageSize) : sorted;
 
-  const handleSelectAll = useCallback((selected: boolean) => {
-    if (selected) {
-      const allIds = new Set(data.map(keyAccessor));
-      setSelectedRows(allIds);
-      onSelectionChange?.(Array.from(allIds));
-    } else {
-      setSelectedRows(new Set());
-      onSelectionChange?.([]);
-    }
-  }, [data, keyAccessor, onSelectionChange]);
-
-  const contextValue = useMemo<TableContextValue>(() => ({
-    sortKey,
-    sortDirection,
-    onSort: handleSort,
-    selectedRows,
-    onRowSelect: handleRowSelect,
-    onSelectAll: handleSelectAll,
-    striped,
-    hoverable,
-    selectable,
-  }), [sortKey, sortDirection, handleSort, selectedRows, handleRowSelect, handleSelectAll, striped, hoverable, selectable]);
-
+  // Selection only ever refers to rows that still exist.
+  const ids = data.map(keyAccessor);
+  const chosen = ids.filter(id => selected.has(id));
+  const select = (next: string[]) => {
+    setSelected(new Set(next));
+    onSelectionChange?.(next);
+  };
   const selectAllRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = selectedRows.size > 0 && selectedRows.size < data.length;
+      selectAllRef.current.indeterminate = chosen.length > 0 && chosen.length < ids.length;
     }
-  }, [selectedRows, data.length]);
+  }, [chosen.length, ids.length]);
 
-  const renderHeader = () => (
-    <div className="bg-surface-elevated" role="row">
-      {selectable && (
-        <div className="flex items-center px-4 py-3 w-12" role="cell">
-          <input
-            ref={selectAllRef}
-            type="checkbox"
-            checked={selectedRows.size === data.length && data.length > 0}
-            onChange={(e) => handleSelectAll(e.target.checked)}
-            className="w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-2"
-            aria-label="Select all rows"
-          />
-        </div>
-      )}
-      {columns.map((col) => (
-        <button
-          key={col.key}
-          type="button"
-          onClick={() => col.sortable && handleSort(col.key)}
-          disabled={!col.sortable}
-          className={`
-            px-4 py-3 text-overline font-semibold uppercase tracking-wider text-text-tertiary
-            ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : ''}
-            ${col.sortable ? 'hover:text-text-primary cursor-pointer transition-colors select-none' : ''}
-            ${col.className || ''}
-            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime focus-visible:ring-inset
-          `}
-          style={{ width: col.width, minWidth: col.width }}
-          aria-sort={sortKey === col.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-          role="columnheader"
-          tabIndex={col.sortable ? 0 : -1}
-        >
-          <div className="flex items-center justify-center gap-1">
-            {col.header}
-            {col.sortable && (
-              <span className="flex-shrink-0" aria-hidden="true">
-                {sortKey === col.key ? (
-                  sortDirection === 'asc' ? <ChevronUp size={10} /> : <ChevronDown size={10} />
-                ) : (
-                  <ChevronsUpDown size={10} className="text-text-quaternary" />
-                )}
-              </span>
-            )}
-          </div>
-        </button>
-      ))}
-    </div>
-  );
-
-  const renderBody = () => (
-    <div className="bg-surface-card" role="rowgroup">
-      {sortedData.map((row, rowIndex) => {
-        const rowKey = keyAccessor(row);
-        const isSelected = selectedRows.has(rowKey);
-        const isStriped = striped && rowIndex % 2 === 1;
-
-        return (
-          <div
-            key={rowKey}
-            className={`
-              flex items-center transition-colors duration-100
-              ${isSelected ? 'bg-brand-soft border-l-2 border-brand-lime' : ''}
-              ${isStriped ? 'bg-surface-hover/50' : ''}
-              ${hoverable && !isSelected ? 'hover:bg-surface-hover' : ''}
-              ${selectable ? 'cursor-pointer' : ''}
-            `}
-            role="row"
-            onClick={selectable ? () => handleRowSelect(rowKey, !isSelected) : undefined}
-          >
-            {selectable && (
-              <div className="flex items-center px-4 py-3 w-12" role="cell">
-                <input
-                  type="checkbox"
-                  checked={isSelected}
-                  onChange={(e) => {
-                    e.stopPropagation();
-                    handleRowSelect(rowKey, e.target.checked);
-                  }}
-                  className="w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-2"
-                  aria-label={`Select row ${rowIndex + 1}`}
-                />
-              </div>
-            )}
-            {columns.map((col) => (
-              <div
-                key={col.key}
-                className={`
-                  px-4 py-3 font-body-sm text-text-primary
-                  ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : ''}
-                  ${col.className || ''}
-                  ${col.sticky ? 'sticky left-0 z-10 bg-surface-card' : ''}
-                `}
-                style={{ width: col.width, minWidth: col.width }}
-                role="cell"
-              >
-                {col.accessor(row)}
-              </div>
-            ))}
-          </div>
-        );
-      })}
-    </div>
-  );
-
-  if (loading) {
-    return (
-      <div className={`overflow-x-auto ${className}`} role="table" aria-label="Data table" aria-busy="true">
-        <div className="min-w-full divide-y divide-border-subtle">
-          <div className="bg-surface-elevated" role="rowgroup">
-            {renderHeader().props.children}
-          </div>
-          <div className="bg-surface-card" role="rowgroup">
-            {Array.from({ length: loadingRows }).map((_, i) => (
-              <div key={i} className="flex items-center" role="row">
-                {columns.map((col) => (
-                  <div
-                    key={col.key}
-                    className={`px-4 py-3 font-body-sm text-text-primary ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : ''} ${col.className || ''}`}
-                    style={{ width: col.width, minWidth: col.width }}
-                    role="cell"
-                  >
-                    <Skeleton className="h-4 w-3/4" />
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (data.length === 0) {
-    return (
-      <div className={`overflow-x-auto ${className}`} role="table" aria-label="Data table">
-        <div className="min-w-full">
-          <div className="bg-surface-elevated" role="rowgroup">
-            {renderHeader().props.children}
-          </div>
-          <EmptyState
-            title={emptyState?.title || 'No data available'}
-            message={emptyState?.message || 'There are no items to display.'}
-            action={emptyState?.action}
-          />
-        </div>
-      </div>
-    );
-  }
+  const checkbox = 'w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-2';
 
   return (
-    <TableContext.Provider value={contextValue}>
-      <div className={`overflow-x-auto ${className}`} role="table" aria-label="Data table">
-        <div className="min-w-full divide-y divide-border-subtle relative">
-          <div role="rowgroup">
-            {renderHeader()}
-          </div>
-          {renderBody()}
-        </div>
+    <div className={className}>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse" aria-label="Data table" aria-busy={loading}>
+          <thead className="bg-surface-elevated">
+            <tr>
+              {selectable && (
+                <th className="px-4 py-3 w-12">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={ids.length > 0 && chosen.length === ids.length}
+                    onChange={e => select(e.target.checked ? ids : [])}
+                    className={checkbox}
+                    aria-label="Select all rows"
+                  />
+                </th>
+              )}
+              {columns.map(col => (
+                <th
+                  key={col.key}
+                  scope="col"
+                  style={{ width: col.width }}
+                  aria-sort={sort?.key === col.key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
+                  className={`px-4 py-3 text-overline font-semibold uppercase tracking-wider text-text-tertiary ${alignClass(col.align)} ${col.className || ''}`}
+                >
+                  {col.sortable ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(col.key)}
+                      className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime rounded"
+                    >
+                      {col.header}
+                      <span aria-hidden="true">
+                        {sort?.key !== col.key ? <ChevronsUpDown size={10} className="text-text-quaternary" />
+                          : sort.direction === 'asc' ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+                      </span>
+                    </button>
+                  ) : col.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="bg-surface-card divide-y divide-border-subtle">
+            {loading
+              ? Array.from({ length: loadingRows }).map((_, i) => (
+                <tr key={i}>
+                  {selectable && <td />}
+                  {columns.map(col => (
+                    <td key={col.key} className="px-4 py-3"><Skeleton className="h-4 w-3/4" /></td>
+                  ))}
+                </tr>
+              ))
+              : rows.map((row, index) => {
+                const id = keyAccessor(row);
+                const isSelected = selected.has(id);
+                return (
+                  <tr
+                    key={id}
+                    onClick={onRowClick ? () => onRowClick(row) : undefined}
+                    className={`${isSelected ? 'bg-brand-soft' : striped && index % 2 === 1 ? 'bg-surface-hover/50' : ''} ${hoverable && !isSelected ? 'hover:bg-surface-hover' : ''} ${onRowClick ? 'cursor-pointer' : ''}`}
+                  >
+                    {selectable && (
+                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={e => select(e.target.checked ? [...chosen, id] : chosen.filter(c => c !== id))}
+                          className={checkbox}
+                          aria-label={`Select row ${index + 1}`}
+                        />
+                      </td>
+                    )}
+                    {columns.map(col => (
+                      <td
+                        key={col.key}
+                        className={`px-4 py-3 text-xs text-text-primary align-middle ${alignClass(col.align)} ${col.sticky ? 'sticky left-0 z-10 bg-surface-card' : ''} ${col.className || ''}`}
+                      >
+                        {col.accessor(row)}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
       </div>
-    </TableContext.Provider>
+      {!loading && data.length === 0 && (
+        <EmptyState
+          title={emptyState?.title || 'No data available'}
+          message={emptyState?.message || 'There are no items to display.'}
+          action={emptyState?.action}
+        />
+      )}
+      {!loading && pageSize && data.length > 0 && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-border-subtle text-xs text-text-tertiary">
+          <span>
+            {current * pageSize + 1}–{current * pageSize + rows.length} of {sorted.length}
+          </span>
+          {pages > 1 && (
+            <span className="flex items-center gap-2">
+              <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0}
+                className="focus-ring px-2.5 py-1 border border-border-default rounded disabled:opacity-40">Previous</button>
+              <span>Page {current + 1} of {pages}</span>
+              <button type="button" onClick={() => setPage(current + 1)} disabled={current === pages - 1}
+                className="focus-ring px-2.5 py-1 border border-border-default rounded disabled:opacity-40">Next</button>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
