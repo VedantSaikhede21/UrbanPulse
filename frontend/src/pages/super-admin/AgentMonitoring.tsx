@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { SkeletonCard } from '../../components/ui/Skeleton';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
-import { apiFetch } from '../../lib/api';
+import { apiJson, useLoad } from '../../lib/staff';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import type { LucideIcon } from 'lucide-react';
@@ -60,38 +60,21 @@ function formatRelative(iso: string | null): string {
 export const AgentMonitoring: React.FC = () => {
   useDocumentTitle('Agent Monitoring');
   const breadcrumbs = useBreadcrumbs();
-  const [pulse, setPulse] = useState<CityPulseData | null>(null);
-  const [metrics, setMetrics] = useState<MetricsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [windowChoice, setWindowChoice] = useState(1440);
+  const { data, error, loading, reload: loadData } = useLoad(async () => {
+    const [pulse, metrics, health] = await Promise.all([
+      apiJson<CityPulseData>('/api/analytics/city-pulse'),
+      apiJson<MetricsResponse>(`/api/agents/metrics?window_minutes=${windowChoice}`),
+      apiJson<{ gemini_configured: boolean }>('/api/health'),
+    ]);
+    // ai_degraded is the server's live answer to "are AI calls working", repeated on every ticket.
+    const tickets = await apiJson<{ ai_degraded?: boolean }[]>('/api/tickets');
+    const mode = !health.gemini_configured ? 'no-key' : tickets.some(t => t.ai_degraded) ? 'failing' : 'live';
+    return { pulse, metrics, mode };
+  }, 30_000);
+  useEffect(() => { loadData(); }, [windowChoice, loadData]);
 
-  const loadData = () => {
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      apiFetch('/api/analytics/city-pulse').then(async res => {
-        if (!res.ok) throw new Error(`API error (${res.status})`);
-        return res.json() as Promise<CityPulseData>;
-      }),
-      apiFetch('/api/agents/metrics').then(async res => {
-        if (!res.ok) throw new Error(`API error (${res.status})`);
-        return res.json() as Promise<MetricsResponse>;
-      }),
-    ])
-      .then(([p, m]) => {
-        setPulse(p);
-        setMetrics(m);
-        setLoading(false);
-      })
-      .catch(err => {
-        setError(err.message || 'Failed to load agent status');
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => { loadData(); }, []);
-
-  if (error) {
+  if (error && !data) {
     return (
       <div className="p-6 max-w-6xl mx-auto min-h-screen">
         <div role="alert" className="flex flex-col items-center justify-center py-24">
@@ -108,6 +91,8 @@ export const AgentMonitoring: React.FC = () => {
     );
   }
 
+  const pulse = data?.pulse ?? null;
+  const metrics = data?.metrics ?? null;
   const onlineCount = metrics?.online_count ?? 0;
   const totalAgents = metrics?.agent_count ?? 9;
   const totalInvocations = metrics?.total_invocations ?? 0;
@@ -120,9 +105,30 @@ export const AgentMonitoring: React.FC = () => {
         <Breadcrumbs items={breadcrumbs} />
         <h1 className="text-2xl font-serif italic font-bold">AI Agent Monitoring Console</h1>
         <p className="text-tertiary text-xs mt-1">
-          Real-time status of the {totalAgents} AI agents powering the UrbanPulse pipeline.
+          What the {totalAgents} pipeline agents actually did, refreshed every 30 seconds.
         </p>
+        <label className="mt-3 inline-flex items-center gap-2 text-xs text-tertiary">
+          Period
+          <select value={windowChoice} onChange={e => setWindowChoice(Number(e.target.value))}
+            className="focus-ring rounded border border-panel-border bg-background px-2 py-1 text-xs text-foreground">
+            <option value={60}>Last hour</option>
+            <option value={1440}>Last 24 hours</option>
+            <option value={10080}>Last 7 days</option>
+          </select>
+        </label>
       </div>
+
+      {error && <p role="alert" className="text-xs text-status-escalated">Refresh failed: {error}</p>}
+
+      {data && data.mode !== 'live' && (
+        <div role="status" className="rounded-lg border border-status-progress/30 bg-status-progress/10 px-4 py-3 text-sm text-status-progress">
+          <strong>AI is running in fallback mode.</strong>{' '}
+          {data.mode === 'no-key'
+            ? 'No AI key is configured, so reports are sorted by fixed rules and repair photos go to manual review.'
+            : 'Recent AI calls have been failing, so fixed rules are being used until they recover.'}
+          {' '}The runs counted below include fallback runs.
+        </div>
+      )}
 
       {loading ? (
         <div role="status" className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -139,9 +145,9 @@ export const AgentMonitoring: React.FC = () => {
               <div>
                 <p className="text-sm font-semibold">System Status</p>
                 <p className="text-xs text-tertiary">
-                  {onlineCount === totalAgents
-                    ? `All ${totalAgents} agents operational`
-                    : `${onlineCount}/${totalAgents} agents online in last ${windowMinutes < 60 ? `${windowMinutes}m` : `${Math.round(windowMinutes / 60)}h`}`}
+                  {totalInvocations === 0
+                    ? 'No agent has run in this period'
+                    : `${onlineCount} of ${totalAgents} agents ran in the last ${windowMinutes < 60 ? `${windowMinutes} minutes` : windowMinutes === 60 ? 'hour' : `${Math.round(windowMinutes / 60)} hours`}`}
                 </p>
               </div>
             </div>
@@ -151,11 +157,11 @@ export const AgentMonitoring: React.FC = () => {
                   <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${onlineCount === totalAgents ? 'bg-status-resolved' : 'bg-status-progress'} opacity-75`} />
                   <span className={`relative inline-flex rounded-full h-2 w-2 ${onlineCount === totalAgents ? 'bg-status-resolved' : 'bg-status-progress'}`} />
                 </span>
-                <span className="font-mono">{onlineCount}/{totalAgents} agents online</span>
+                <span className="font-mono">{onlineCount}/{totalAgents} ran</span>
               </div>
               <div className="flex items-center gap-2 text-xs text-tertiary border-l border-panel-border pl-4">
                 <Activity size={14} className="text-brand-lime" />
-                <span className="font-mono">{totalInvocations.toLocaleString()} invocations</span>
+                <span className="font-mono">{totalInvocations.toLocaleString()} runs</span>
               </div>
               {pulse && (
                 <div className="flex items-center gap-2 text-xs text-tertiary border-l border-panel-border pl-4">
@@ -184,13 +190,14 @@ export const AgentMonitoring: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-tertiary">
                     <div>
-                      <span className="block uppercase tracking-wider text-[10px]">Invocations</span>
+                      <span className="block uppercase tracking-wider text-[10px]">Runs</span>
                       <span className="text-sm text-foreground">{agent.invocations.toLocaleString()}</span>
                     </div>
                     <div>
                       <span className="block uppercase tracking-wider text-[10px]">Avg latency</span>
                       <span className="text-sm text-foreground">
-                        {agent.avg_latency_ms != null ? `${Math.round(agent.avg_latency_ms)}ms` : '—'}
+                        {agent.avg_latency_ms == null ? (agent.invocations ? 'Not recorded' : 'No runs')
+                          : agent.avg_latency_ms < 1 ? '<1ms' : `${Math.round(agent.avg_latency_ms).toLocaleString()}ms`}
                       </span>
                     </div>
                   </div>
@@ -203,10 +210,10 @@ export const AgentMonitoring: React.FC = () => {
                         <span className={`relative inline-flex rounded-full h-2 w-2 ${agent.online ? 'bg-status-resolved' : 'bg-gray-600'}`} />
                       </span>
                       <span className={`text-[10px] font-mono uppercase tracking-wider ${agent.online ? 'text-status-resolved' : 'text-tertiary'}`}>
-                        {agent.online ? 'Online' : 'Idle'}
+                        {agent.online ? 'Ran recently' : 'No runs'}
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono text-tertiary">{formatRelative(agent.last_active)}</span>
+                    <span className="text-[10px] font-mono text-tertiary">{(agent.last_active ? formatRelative(agent.last_active) : 'not in this period')}</span>
                   </div>
                 </div>
               );
