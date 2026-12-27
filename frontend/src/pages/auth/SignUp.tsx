@@ -33,7 +33,6 @@ export default function SignUp() {
   return (
     <AuthLayout
       variant="citizen"
-      eyebrow="Citizen Portal"
       title={checkEmail ? 'Check your email' : 'Create your account'}
       subtitle={checkEmail ? 'One more step before you can sign in.' : 'Report street problems and follow them until they are fixed.'}
       footer={<>Already have an account? <AuthLink to="/auth/citizen-login">Sign in</AuthLink></>}
@@ -42,7 +41,7 @@ export default function SignUp() {
         <>
           <AuthSuccess title="Confirm your email">
             <p>
-              We sent a link to <strong className="text-text-primary">{email.trim()}</strong>. Open it to finish
+              We sent a link to <strong className="text-ink">{email.trim()}</strong>. Open it to finish
               creating your account.
             </p>
             <p className="mt-2">
@@ -73,7 +72,7 @@ export default function SignUp() {
                 <AuthAlert variant="error" message={error} />
               </div>
             )}
-            <Button type="submit" fullWidth size="lg" variant="secondary" loading={loading}>
+            <Button type="submit" fullWidth loading={loading}>
               Create account
             </Button>
           </form>

@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { AuthAlert, AuthLayout, AuthLink, PasswordField, TextField } from '../../components/layout/AuthLayout';
 
 export default function StaffLogin() {
-  useDocumentTitle('Staff Login');
+  useDocumentTitle('Staff sign-in');
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,14 +36,12 @@ export default function StaffLogin() {
   return (
     <AuthLayout
       variant="staff"
-      eyebrow="Staff Operations"
-      title="Sign in to your workspace"
-      subtitle="Officers, department heads, city admins and super admins all start here."
+      title="Sign in to your work"
+      subtitle="Officers, department heads and administrators all start here."
+      switcher
       footer={
         <>
-          New staff member? <AuthLink to="/auth/staff-register">Register</AuthLink>
-          <span className="mx-2 text-text-quaternary" aria-hidden="true">·</span>
-          <AuthLink to="/auth/citizen-login">Citizen Portal</AuthLink>
+          New to the team? <AuthLink to="/auth/staff-register">Ask for access</AuthLink>
         </>
       }
     >
@@ -70,13 +68,13 @@ export default function StaffLogin() {
         />
 
         <div className="flex items-center justify-between gap-3 mb-5">
-          <label className="flex items-center gap-2 text-caption text-text-tertiary cursor-pointer select-none">
+          <label className="flex items-center cursor-pointer select-none gap-2.5">
             <input
               type="checkbox"
               name="remember"
               checked={remember}
               onChange={e => setRemember(e.target.checked)}
-              className="w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-offset-0"
+              className="h-5 w-5"
             />
             Keep me signed in
           </label>
@@ -95,7 +93,6 @@ export default function StaffLogin() {
           type="submit"
           disabled={loading}
           fullWidth
-          size="lg"
           variant="primary"
           loading={loading}
         >

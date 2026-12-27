@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { Clock } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../../components/ui/Button';
@@ -49,22 +48,20 @@ export default function StaffAccess() {
   return (
     <AuthLayout
       variant="staff"
-      eyebrow="Staff Operations"
       title={title}
       subtitle={`Signed in as ${user.email}`}
       footer={<AuthLink to="/citizen">Use UrbanPulse as a resident</AuthLink>}
     >
-      <div className="text-center">
-        <Clock size={28} className="mx-auto mb-3 text-brand-lime" aria-hidden="true" />
-        <p className="text-body-sm text-text-secondary">
+      <div>
+        <p className="text-lg">
           {pending && `Your request to join the ${me.department} department has been sent. An administrator has to approve it.`}
           {inactive && 'An administrator has deactivated this staff account. Ask them to switch it back on.'}
           {!pending && !inactive && 'An administrator did not approve your request. You can send a new one.'}
         </p>
         {pending && checked && !checking && (
-          <p className="mt-3 text-caption text-text-tertiary" role="status">Still waiting.</p>
+          <p className="mt-3 text-muted" role="status">Still waiting.</p>
         )}
-        <div className="mt-5 space-y-3">
+        <div className="mt-7 space-y-3">
           {pending || inactive ? (
             <Button onClick={check} loading={checking} fullWidth variant="primary">Check again</Button>
           ) : (

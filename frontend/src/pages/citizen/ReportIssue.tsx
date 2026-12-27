@@ -1,20 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Loader, Mic } from 'lucide-react';
+import { Mic, Play, Square, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '../../lib/api';
 import { MapPicker, type LocationData } from '../../components/ui/MapPicker';
 import { FileUpload, type FileData } from '../../components/ui/FileUpload';
-import { StepIndicator } from '../../components/ui/StepIndicator';
+import { Button } from '../../components/ui/Button';
+import { Notice, Page, plainButton } from '../../components/ui/kit';
 import { useToast } from '../../components/ui/Toast';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { MAX_RECORDING_SECONDS, recordingExtension, useMediaRecorder } from '../../hooks/useMediaRecorder';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { CITY_CENTER, CITY_NAME, CITY_RADIUS_METERS } from '../../lib/city';
 import { reverseGeocode } from '../../utils/location';
 import { latLng } from 'leaflet';
 
-type Step = 1 | 2 | 3 | 4;
+type Step = 1 | 2 | 3;
+
+const STEPS: [string, string][] = [
+  ['Photo', 'Show us the problem'],
+  ['Details', 'Say what is wrong'],
+  ['Place', 'Pin the exact spot'],
+];
+
+const CATEGORIES = [
+  ['Roads & Potholes', 'Potholes, cracks, broken footpaths'],
+  ['Water Leak', 'Leaks, burst pipes, no supply'],
+  ['Garbage & Sanitation', 'Uncollected waste, blocked drains'],
+  ['Streetlight & Electrical', 'Dead lamps, loose wires'],
+  ['Signage & Hazards', 'Missing signs, open manholes'],
+];
 
 interface Uploaded {
   key: string;
@@ -42,10 +55,9 @@ function insideCity(lat: number, lng: number): boolean {
 }
 
 export const ReportIssue: React.FC = () => {
-  useDocumentTitle('Report Issue');
+  useDocumentTitle('Report a problem');
   const navigate = useNavigate();
   const { toast } = useToast();
-  const breadcrumbs = useBreadcrumbs();
   const [step, setStep] = useState<Step>(1);
   const [submitting, setSubmitting] = useState(false);
 
@@ -189,7 +201,7 @@ export const ReportIssue: React.FC = () => {
       });
       if (res.ok) {
         const created = await res.json();
-        toast({ type: 'success', title: 'Report submitted', message: 'We have it. You can follow every step from your dashboard.' });
+        toast({ type: 'success', title: 'Report submitted', message: 'We have it. You can follow every step in My reports.' });
         navigate(`/citizen/processing/${created.id}`);
         return true;
       }
@@ -214,323 +226,152 @@ export const ReportIssue: React.FC = () => {
     setSubmitting(false);
   };
 
-  const categories = [
-    'Roads & Potholes',
-    'Water Leak',
-    'Garbage & Sanitation',
-    'Streetlight & Electrical',
-    'Signage & Hazards'
-  ];
+  const next = () => {
+    if (step === 2 && !description.trim()) {
+      setDescriptionMissing(true);
+      return;
+    }
+    goToStep((step + 1) as Step);
+  };
 
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-8 min-h-screen text-foreground font-sans">
-      
-      <Breadcrumbs items={breadcrumbs} />
-      {/* Header */}
-      <div className="border-b border-border-default pb-6">
-        <div>
-          <h1 className="text-xl font-serif italic font-bold">Report an issue</h1>
-          <p className="mt-1 text-body-sm text-text-secondary">Takes about a minute. Add a photo and a map pin so the right team finds it first time.</p>
+    <Page title="Report a problem" lead="It takes about a minute, and you can follow every step after that.">
+      <div className="grid gap-x-16 gap-y-8 lg:grid-cols-[230px_minmax(0,1fr)]">
+        <ol aria-label="Steps" className="flex gap-6 lg:block">
+          {STEPS.map(([title, detail], i) => {
+            const number = i + 1;
+            const now = number === step;
+            const done = number < step;
+            return (
+              <li key={title} aria-current={now ? 'step' : undefined} className="relative flex-1 pl-9 lg:pb-10">
+                {i < STEPS.length - 1 && <span aria-hidden="true" className={`absolute bottom-0 left-[8px] top-3 hidden w-[2.5px] lg:block ${done ? 'bg-forest' : 'bg-line'}`} />}
+                <span aria-hidden="true" className={`absolute left-0 top-1 h-[18px] w-[18px] rounded-full ${now ? 'bg-pink ring-[1.5px] ring-ink' : done ? 'bg-forest' : 'bg-paper ring-2 ring-inset ring-sage'}`} />
+                {done
+                  ? <button type="button" onClick={() => goToStep(number as Step)} className="link text-lg font-semibold">{title}</button>
+                  : <p className={`text-lg ${now ? 'font-semibold' : 'text-muted'}`}>{title}</p>}
+                <p className="hidden text-sm text-muted lg:block">{detail}</p>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="max-w-[760px]">
+          {step === 1 && (
+            <div className="space-y-4">
+              <h2 className="text-[1.9rem]">Show us the problem</h2>
+              <p className="text-muted">Stand a few steps back, so the street around it is in the picture. If the photo knows where it was taken, we will offer that place.</p>
+              <FileUpload value={files} onChange={setFiles} maxFiles={1} maxSizeMB={20} multi={false} />
+              {attachment && !mediaError && <p role="status" className="text-muted">{photo ? 'Uploaded and ready.' : 'Uploading…'}</p>}
+              {mediaError && attachment && (
+                <Notice late role="alert" title="The file did not upload" action={<button type="button" onClick={() => startUpload(attachment)} className={plainButton}>Try again</button>}>
+                  {mediaError}
+                </Notice>
+              )}
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-9">
+              <fieldset>
+                <legend className="font-display text-[1.9rem] leading-tight">What kind of problem is it?</legend>
+                <div className="mt-4 border-t-[1.5px] border-sage">
+                  {CATEGORIES.map(([name, examples]) => (
+                    <label key={name} className="grid cursor-pointer grid-cols-[22px_1fr] items-center gap-x-4 border-b border-line px-2 py-3 transition-colors hover:bg-sage/20 has-[:checked]:bg-sage/30 sm:grid-cols-[22px_240px_1fr]">
+                      <input type="radio" name="category" value={name} checked={category === name} onChange={() => setCategory(name)} className="h-5 w-5" />
+                      <span className="text-lg font-semibold">{name}</span>
+                      <span className="col-start-2 text-muted sm:col-start-3">{examples}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              <div>
+                <label htmlFor="issue-description" className="mb-3 block font-display text-[1.9rem] leading-tight">What should the crew know?</label>
+                <textarea
+                  id="issue-description"
+                  name="description"
+                  required
+                  rows={5}
+                  maxLength={2000}
+                  placeholder="A big pothole outside the station gate. Bikes swerve around it."
+                  value={description}
+                  onChange={e => { setDescription(e.target.value); setDescriptionMissing(false); }}
+                  aria-describedby="issue-description-hint"
+                  className="field"
+                />
+                <p id="issue-description-hint" className="mt-2 flex justify-between gap-4 text-sm text-muted">
+                  <span>A sentence or two is enough. A landmark helps.</span>
+                  <span className={`tnum ${description.length > 1800 ? 'marked' : ''}`}>{description.length} of 2000</span>
+                </p>
+                {descriptionMissing && <p role="alert" className="mt-1 w-fit marked">Write a short description before going on.</p>}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-y border-line py-4">
+                <Mic size={22} aria-hidden="true" className={voice.recording ? 'animate-pulse' : 'text-forest'} />
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-semibold">Or say it</h3>
+                  <p role="status" className="text-sm text-muted">
+                    {!voice.supported ? 'This browser cannot record sound.'
+                      : voice.starting ? 'Waiting for the microphone…'
+                      : voice.recording ? <span className="marked">Recording, {voice.duration} of {MAX_RECORDING_SECONDS} seconds</span>
+                      : voice.blobUrl ? `Voice note, ${voice.duration} seconds`
+                      : 'Add a voice note, in any language.'}
+                  </p>
+                </div>
+                {voice.blobUrl && !voice.recording && (
+                  <>
+                    <button type="button" className={plainButton} onClick={voice.playing ? voice.stopPlayback : voice.playRecording}>
+                      {voice.playing ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}{voice.playing ? 'Stop' : 'Play'}
+                    </button>
+                    <button type="button" className={plainButton} onClick={voice.clearRecording}><X size={15} aria-hidden="true" />Delete</button>
+                  </>
+                )}
+                <button type="button" onClick={voice.recording ? voice.stopRecording : voice.startRecording} disabled={!voice.supported || voice.starting} className={`btn btn-sm ${voice.recording ? 'btn-dark' : ''}`}>
+                  {voice.recording ? 'Stop recording' : voice.blobUrl ? 'Record again' : 'Record'}
+                </button>
+                {voice.error && <p role="alert" className="w-full"><span className="marked">{voice.error}</span></p>}
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="space-y-5">
+              <h2 className="text-[1.9rem]">Where is it?</h2>
+              {photo?.latitude != null && photo.longitude != null && (
+                insideCity(photo.latitude, photo.longitude)
+                  ? <Notice title="Your photo knows where it was taken" action={<button type="button" onClick={usePhotoLocation} className={plainButton}>Use that place</button>}>You can still move the pin afterwards.</Notice>
+                  : <p className="text-muted">Your photo was taken outside {CITY_NAME}, so its place is not offered.</p>
+              )}
+              <MapPicker value={locationConfirmed ? { latitude, longitude, address } : undefined} onChange={handleLocationChange} />
+              {outsideCity && (
+                <Notice late role="alert" title={`This pin is outside ${CITY_NAME}`}>UrbanPulse only handles problems inside the city. Move the pin to where the problem is.</Notice>
+              )}
+              {((mediaError && attachment) || voiceError) && (
+                <Notice
+                  late role="alert"
+                  title={`${mediaError && attachment ? 'Your file' : 'Your voice note'} did not upload`}
+                  action={(
+                    <div className="flex gap-3">
+                      <button type="button" disabled={submitting} onClick={() => handleSubmit()} className={plainButton}>Try again</button>
+                      <button type="button" disabled={submitting} onClick={() => handleSubmit(true)} className={plainButton}>Send without it</button>
+                    </div>
+                  )}
+                >
+                  {mediaError && attachment ? mediaError : voiceError}
+                </Notice>
+              )}
+            </div>
+          )}
+
+          <div className="mt-10 flex items-center justify-between gap-4 border-t border-line pt-6">
+            {step > 1 ? <button type="button" onClick={() => goToStep((step - 1) as Step)} className="btn">Back</button> : <span />}
+            {step < 3
+              ? <button type="button" onClick={next} className="btn btn-main">{step === 1 && !attachment ? 'Go on without a photo' : `Next: ${STEPS[step][0].toLowerCase()}`}</button>
+              : <Button loading={submitting} disabled={outsideCity} onClick={() => handleSubmit()}>{submitting ? 'Sending…' : 'Send the report'}</Button>}
+          </div>
+          {step === 3 && !locationConfirmed && <p role="status" className="mt-3 text-right text-sm text-muted">Pin the spot first, then send.</p>}
         </div>
       </div>
-
-      <StepIndicator
-        steps={['Evidence', 'Details', 'Location']}
-        currentStep={step}
-      />
-
-      {/* Form Steps */}
-      {step === 1 && (
-        <div className="space-y-6">
-          <FileUpload
-            value={files}
-            onChange={setFiles}
-            maxFiles={1}
-            maxSizeMB={20}
-            multi={false}
-          />
-          <p className="text-[10px] font-mono text-text-tertiary">
-            {files.length === 0
-              ? 'One photo is supported per report.'
-              : mediaError ? '' : photo ? '1 file selected — will be attached to the report.' : 'Uploading…'}
-          </p>
-          {mediaError && attachment && (
-            <div role="alert" className="flex items-center justify-between gap-3 rounded border border-status-escalated/30 bg-status-escalated/5 p-3">
-              <p className="text-caption text-status-escalated">The file did not upload. {mediaError}</p>
-              <button type="button" onClick={() => startUpload(attachment)} className="focus-ring rounded border border-border-default px-3 py-1.5 text-xs">
-                Try again
-              </button>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-border-default">
-            <button
-              type="button"
-              aria-label="Skip to details step"
-              onClick={() => setStep(2)}
-              className="focus-ring -my-2 inline-flex min-h-[44px] items-center rounded-md px-2 font-mono text-xs text-text-tertiary hover:text-foreground"
-            >
-              Skip Photo Attachment
-            </button>
-            <button
-              type="button"
-              aria-label="Next step: details"
-              onClick={() => setStep(2)}
-              className="focus-ring inline-flex min-h-[44px] items-center justify-center rounded-lg bg-brand-lime px-6 font-semibold text-sm text-background hover:bg-brand-lime-hover"
-            >
-              Next: details →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {step === 2 && (
-        <div className="space-y-6">
-          {attachment && (
-            <div className="relative rounded overflow-hidden border border-border-default">
-              {attachment.kind === 'video' ? (
-                <video src={attachment.preview} controls className="w-full h-40 bg-black object-contain" />
-              ) : attachment.kind === 'audio' ? (
-                <audio src={attachment.preview} controls className="w-full p-3 pr-24" />
-              ) : (
-                <img src={attachment.preview} alt="Report Attachment Preview" className="w-full h-40 object-cover" />
-              )}
-              <button
-                type="button"
-                onClick={() => { URL.revokeObjectURL(attachment.preview); setFiles([]); }}
-                aria-label="Remove photo attachment"
-                className="focus-ring absolute top-2 right-2 bg-black/60 text-white rounded-full px-2 py-1 text-[10px] hover:bg-black"
-              >
-                ✕ Remove
-              </button>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <span className="block font-mono text-[10px] uppercase tracking-wider text-text-tertiary">
-              Issue category
-            </span>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Issue category">
-              {categories.map(c => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={category === c}
-                  onClick={() => setCategory(c)}
-                  className={`focus-ring flex min-h-[44px] items-center justify-between gap-2 rounded border p-3 text-left text-sm font-medium transition-all duration-150 ${category === c
-                    ? 'border-brand-lime bg-brand-soft text-brand-lime'
-                    : 'border-border-default bg-panel-card text-text-secondary hover:border-border-hover hover:text-foreground'
-                  }`}
-                >
-                  {c}
-                  {category === c && <CheckCircle2 size={15} aria-hidden="true" />}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            {/* htmlFor/id pair: the visible label was previously unassociated,
-                so a screen reader only heard the aria-label. */}
-            <label htmlFor="issue-description" className="flex items-baseline justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-text-tertiary">
-              <span>Detailed description</span>
-              <span className={`text-[10px] font-normal ${description.length > 1800 ? 'text-status-progress' : ''}`}>
-                {description.length}/2000
-              </span>
-            </label>
-            <textarea
-              id="issue-description"
-              name="description"
-              required
-              rows={4}
-              maxLength={2000}
-              placeholder="Describe the issue, nearby landmarks, or anything that helps the field team find it."
-              value={description}
-              onChange={e => { setDescription(e.target.value); setDescriptionMissing(false); }}
-              aria-describedby="issue-description-hint"
-              // text-base (16px) prevents iOS Safari from zooming the page on focus
-              className="focus-ring w-full rounded border border-border-default bg-panel-card p-3 text-base text-foreground placeholder:text-text-quaternary sm:text-sm"
-            />
-            <p id="issue-description-hint" className="text-caption text-text-quaternary">
-              A sentence or two is enough. Mention a landmark if it helps.
-            </p>
-            {descriptionMissing && (
-              <p role="alert" className="text-caption text-status-escalated">Add a short description before going on.</p>
-            )}
-          </div>
-
-          {/* Voice Note */}
-          <div className="flex items-center justify-between p-4 bg-panel-card border border-border-default rounded">
-            <div className="flex items-center space-x-3">
-              <Mic className={voice.recording ? "text-status-escalated animate-pulse" : (voice.blobUrl ? "text-brand-lime" : "text-text-tertiary")} size={18} />
-              <div className="flex flex-col">
-                <h2 className="text-xs font-semibold">Voice Note</h2>
-                <span className="text-[10px] text-text-tertiary font-mono">
-                  {!voice.supported
-                    ? 'Not supported in this browser'
-                    : voice.starting
-                      ? 'Waiting for the microphone…'
-                      : voice.recording
-                      ? `Recording... ${voice.duration}s (up to ${MAX_RECORDING_SECONDS}s)`
-                      : voice.blobUrl
-                      ? `Recorded (${voice.duration}s)`
-                      : 'Describe the issue verbally'}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {voice.blobUrl && (
-                <>
-                  <button
-                    type="button"
-                    onClick={voice.playing ? voice.stopPlayback : voice.playRecording}
-                    aria-label={voice.playing ? 'Stop playback' : 'Play recording'}
-                    className={`focus-ring px-2 py-1.5 rounded text-[10px] font-mono border ${
-                      voice.playing
-                        ? 'bg-brand-soft border-brand-lime text-brand-lime'
-                        : 'bg-background border-border-default text-text-tertiary'
-                    }`}
-                  >
-                    {voice.playing ? '⏹' : '▶'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={voice.clearRecording}
-                    aria-label="Clear voice recording"
-                    className="focus-ring px-2 py-1.5 rounded text-[10px] font-mono bg-background border border-border-default text-text-tertiary hover:text-foreground"
-                  >
-                    ✕
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={voice.recording ? voice.stopRecording : voice.startRecording}
-                disabled={!voice.supported || voice.starting}
-                className={`focus-ring px-3 py-1.5 rounded text-[10px] font-mono border ${
-                  voice.recording
-                    ? 'bg-status-escalated/10 border-status-escalated text-status-escalated'
-                    : voice.blobUrl
-                      ? 'bg-brand-soft border-brand-lime text-brand-lime'
-                      : 'bg-background border-border-default text-text-tertiary hover:border-border-hover'
-                }`}
-              >
-                {voice.recording ? 'Stop' : voice.blobUrl ? 'Re-record' : 'Record'}
-              </button>
-            </div>
-          </div>
-          {voice.error && <p className="text-status-escalated text-[10px] font-mono">{voice.error}</p>}
-
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-border-default">
-            <button
-              type="button"
-              aria-label="Previous step: evidence"
-              onClick={() => goToStep(1)}
-              className="focus-ring -my-2 inline-flex min-h-[44px] items-center rounded-md px-2 font-mono text-xs text-text-tertiary hover:text-foreground"
-            >
-              ← Back
-            </button>
-            <button
-              type="button"
-              aria-label="Next step: location"
-              onClick={() => {
-                if (!description.trim()) setDescriptionMissing(true);
-                else goToStep(3);
-              }}
-              className="focus-ring inline-flex min-h-[44px] items-center justify-center rounded-lg bg-brand-lime px-6 font-semibold text-sm text-background hover:bg-brand-lime-hover"
-            >
-              Next: location →
-            </button>
-          </div>
-        </div>
-      )}
-
-      {step === 3 && (
-        <div className="space-y-6">
-          <div className="space-y-1">
-            <label className="block text-xs font-mono uppercase tracking-wider text-text-tertiary">Pin Location</label>
-            <p className="text-[10px] text-text-tertiary">Click the map, drag the marker, or use GPS to select the exact location.</p>
-          </div>
-
-          {photo?.latitude != null && photo.longitude != null && (
-            insideCity(photo.latitude, photo.longitude) ? (
-              <button type="button" onClick={usePhotoLocation} className="focus-ring rounded border border-border-default px-3 py-2 text-xs hover:border-border-hover">
-                Use the photo&rsquo;s location
-              </button>
-            ) : (
-              <p className="text-caption text-text-tertiary">Your photo was taken outside {CITY_NAME}, so its location is not offered.</p>
-            )
-          )}
-
-          <MapPicker
-            value={locationConfirmed ? { latitude, longitude, address } : undefined}
-            onChange={handleLocationChange}
-          />
-
-          {!locationConfirmed && (
-            <p className="text-[10px] font-mono text-status-escalated" role="status">
-              ⚠ Location not confirmed yet — click the map or use GPS to pin your exact location before submitting.
-            </p>
-          )}
-
-          {outsideCity && (
-            <p role="alert" className="text-caption text-status-escalated">
-              This pin is outside {CITY_NAME}. UrbanPulse only handles problems inside the city, so move the pin to where the problem is.
-            </p>
-          )}
-
-          <div className="flex items-center justify-between gap-4 pt-4 border-t border-border-default">
-            <button
-              type="button"
-              aria-label="Previous step: details"
-              onClick={() => goToStep(2)}
-              className="focus-ring -my-2 inline-flex min-h-[44px] items-center rounded-md px-2 font-mono text-xs text-text-tertiary hover:text-foreground"
-            >
-              ← Back
-            </button>
-            <button
-              type="button"
-              aria-label="Submit report"
-              disabled={submitting || outsideCity}
-              onClick={() => handleSubmit()}
-              className={`focus-ring inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-6 text-sm font-semibold ${
-                submitting
-                  ? 'cursor-not-allowed bg-surface-elevated text-text-quaternary'
-                  : 'bg-brand-lime text-background hover:bg-brand-lime-hover'
-              }`}
-            >
-              {submitting ? (
-                <span role="status" aria-live="polite" className="flex items-center gap-1.5">
-                  <Loader className="animate-spin" size={14} />
-                  <span>Submitting…</span>
-                </span>
-              ) : (
-                <span>Submit report</span>
-              )}
-            </button>
-          </div>
-
-          {((mediaError && attachment) || voiceError) && (
-            <div
-              role="alert"
-              className="mt-4 space-y-2 rounded-lg border border-status-progress/30 bg-status-progress/10 p-3"
-            >
-              <p className="text-body-sm font-medium text-status-progress">
-                {mediaError && attachment ? 'Your file' : 'Your voice note'} did not upload.
-              </p>
-              {mediaError && attachment && <p className="text-caption text-text-secondary">{mediaError}</p>}
-              {voiceError && <p className="text-caption text-text-secondary">{voiceError}</p>}
-              <div className="flex gap-2">
-                <button type="button" disabled={submitting} onClick={() => handleSubmit()} className="focus-ring rounded border border-border-default px-3 py-1.5 text-xs">
-                  Try again
-                </button>
-                <button type="button" disabled={submitting} onClick={() => handleSubmit(true)} className="focus-ring rounded border border-border-default px-3 py-1.5 text-xs">
-                  Submit without it
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    </Page>
   );
 };

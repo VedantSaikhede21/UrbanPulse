@@ -7,9 +7,9 @@ export interface ToggleProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
 }
 
 const sizeStyles = {
-  sm: { track: 'w-8 h-5', handle: 'w-4 h-4', translateOn: 'peer-checked:[&>span]:translate-x-3' },
-  md: { track: 'w-9 h-5', handle: 'w-4 h-4', translateOn: 'peer-checked:[&>span]:translate-x-4' },
-  lg: { track: 'w-10 h-6', handle: 'w-5 h-5', translateOn: 'peer-checked:[&>span]:translate-x-4' },
+  sm: { track: 'w-10 h-6', handle: 'w-4 h-4', translateOn: 'peer-checked:[&>span]:translate-x-4' },
+  md: { track: 'w-12 h-7', handle: 'w-5 h-5', translateOn: 'peer-checked:[&>span]:translate-x-5' },
+  lg: { track: 'w-14 h-8', handle: 'w-6 h-6', translateOn: 'peer-checked:[&>span]:translate-x-6' },
 };
 
 export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
@@ -34,18 +34,18 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
           <span
             className={`
               relative inline-block rounded-full transition-all duration-200 ease-out
-              peer-focus-visible:ring-2 peer-focus-visible:ring-brand-lime peer-focus-visible:ring-offset-2
-              peer-checked:bg-brand-lime peer-checked:border-brand-lime
+              peer-focus-visible:outline peer-focus-visible:outline-[3px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-forest
+              peer-checked:bg-forest
               peer-disabled:opacity-50 peer-disabled:cursor-not-allowed
               ${translateOn}
               ${track}
-              bg-surface-elevated border border-border-default
+              bg-sage
             `}
             aria-hidden="true"
           >
             <span
               className={`
-                absolute top-1/2 left-1 -translate-y-1/2 rounded-full bg-white shadow-sm
+                absolute top-1/2 left-1 -translate-y-1/2 rounded-full bg-card
                 transition-transform duration-200 ease-out
                 ${handle}
               `}
@@ -58,12 +58,12 @@ export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
         {(label || description) && (
           <div className="flex flex-col leading-tight pt-0.5">
             {label && (
-              <span className={`text-body-sm font-medium ${disabled ? 'text-text-tertiary' : 'text-text-primary'}`}>
+              <span className={`font-semibold ${disabled ? 'text-muted' : 'text-ink'}`}>
                 {label}
               </span>
             )}
             {description && (
-              <span className="text-caption text-text-tertiary">{description}</span>
+              <span className="text-sm text-muted">{description}</span>
             )}
           </div>
         )}

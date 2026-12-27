@@ -1,5 +1,4 @@
 import React from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -39,37 +38,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       }
 
       return (
-        <div
-          role="alert"
-          className="flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto"
-        >
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={28} className="text-status-escalated" />
-          </div>
-          <h2 className="text-lg font-semibold text-foreground mb-2">
-            Something went wrong
-          </h2>
-          <p className="text-sm text-gray-400 mb-6 leading-relaxed">
-            An unexpected error occurred. Please try again or contact support if the issue persists.
-          </p>
+        <div role="alert" className="mx-auto flex max-w-lg flex-col items-center px-5 py-24 text-center">
+          <h1 className="text-[2.1rem]">Something went wrong</h1>
+          <p className="mb-6 mt-3 text-lg text-muted">This page stopped working. Try again, or tell us on the support page if it keeps happening.</p>
+          <button type="button" onClick={this.handleRetry} className="btn btn-main">Try again</button>
           {this.state.error && (
-            <details className="w-full mb-6 text-left">
-              <summary className="text-xs font-mono text-gray-500 cursor-pointer hover:text-foreground">
-                Error details
-              </summary>
-              <pre className="mt-2 p-3 bg-panel-card border border-panel-border rounded text-[10px] text-status-escalated font-mono overflow-auto max-h-32">
-                {this.state.error.message}
-              </pre>
+            <details className="mt-8 w-full text-left text-sm text-muted">
+              <summary className="cursor-pointer">Details</summary>
+              <pre className="mt-2 max-h-32 overflow-auto rounded-lg border border-line bg-card p-3">{this.state.error.message}</pre>
             </details>
           )}
-          <button
-            type="button"
-            onClick={this.handleRetry}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim transition-all duration-200 active:scale-[0.98]"
-          >
-            <RefreshCw size={14} />
-            Try Again
-          </button>
         </div>
       );
     }

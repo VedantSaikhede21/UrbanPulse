@@ -57,8 +57,8 @@ export function GoogleButton({ onError }: { onError: (message: string) => void }
         id="google-login-btn"
         onClick={start}
         fullWidth
-        size="lg"
-        variant="primary"
+        variant="secondary"
+        className="bg-card"
         loading={loading}
         leftIcon={
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -73,11 +73,11 @@ export function GoogleButton({ onError }: { onError: (message: string) => void }
       </Button>
 
       <div className="my-4 flex items-center gap-3" aria-hidden="true">
-        <span className="h-px flex-1 bg-border-subtle" />
-        <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-text-quaternary">
+        <span className="h-px flex-1 bg-line" />
+        <span className="text-sm text-muted">
           or
         </span>
-        <span className="h-px flex-1 bg-border-subtle" />
+        <span className="h-px flex-1 bg-line" />
       </div>
     </>
   );

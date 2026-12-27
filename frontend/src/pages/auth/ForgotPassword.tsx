@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { AuthAlert, AuthLayout, AuthLink, AuthSuccess, TextField } from '../../components/layout/AuthLayout';
 
 export default function ForgotPassword() {
-  useDocumentTitle('Forgot Password');
+  useDocumentTitle('Reset your password');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,8 +26,7 @@ export default function ForgotPassword() {
 
   return (
     <AuthLayout
-      variant="staff"
-      eyebrow="Account Recovery"
+      variant="citizen"
       title={success ? 'Check your email' : 'Reset your password'}
       subtitle={
         success
@@ -38,14 +37,14 @@ export default function ForgotPassword() {
         success ? (
           <>
             <AuthLink to="/auth/citizen-login">Back to sign in</AuthLink>
-            <span className="mx-2 text-text-quaternary" aria-hidden="true">·</span>
-            <AuthLink to="/auth/staff-login">Staff Login</AuthLink>
+            <br />
+            <AuthLink to="/auth/staff-login">Staff sign-in</AuthLink>
           </>
         ) : (
           <>
-            Remember your password? <AuthLink to="/auth/staff-login">Staff Login</AuthLink>
-            <span className="mx-2 text-text-quaternary" aria-hidden="true">·</span>
-            <AuthLink to="/auth/citizen-login">Citizen Portal</AuthLink>
+            Remember your password? <AuthLink to="/auth/staff-login">Staff sign-in</AuthLink>
+            <br />
+            <AuthLink to="/auth/citizen-login">Resident sign-in</AuthLink>
           </>
         )
       }
@@ -53,8 +52,8 @@ export default function ForgotPassword() {
       {success ? (
         <AuthSuccess title="Check your inbox">
           <p>
-            Check <strong className="text-text-primary">{email}</strong> for the reset link. It expires in
-            60 minutes — request a new one if it lapses.
+            Check <strong className="text-ink">{email}</strong> for the reset link. It expires in
+            60 minutes. After that, ask for a new one.
           </p>
         </AuthSuccess>
       ) : (
@@ -81,7 +80,6 @@ export default function ForgotPassword() {
             type="submit"
             disabled={loading}
             fullWidth
-            size="lg"
             variant="primary"
             loading={loading}
           >
