@@ -28,12 +28,13 @@ FILE_SIGNATURES = {
     ".jpeg": [b"\xFF\xD8\xFF"],
     ".png": [b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A"],
     ".webp": [b"RIFF"],
-    ".mp4": [b"\x00\x00\x00\x18ftypmp4", b"\x00\x00\x00\x1Cftypmp4", b"\x00\x00\x00\x20ftypmp4"],
-    ".mov": [b"\x00\x00\x00\x14ftypqt"],
+    ".mp4": [b"ftyp"],
+    ".mov": [b"ftyp"],
     ".webm": [b"\x1A\x45\xDF\xA3"],
     ".mp3": [b"ID3", b"\xFF\xFB", b"\xFF\xF3", b"\xFF\xF2"],
     ".wav": [b"RIFF"],
-    ".m4a": [b"\x00\x00\x00\x18ftypM4A", b"\x00\x00\x00\x1CftypM4A"],
+    ".m4a": [b"ftyp"],
+    ".avif": [b"ftyp"],
     ".ogg": [b"OggS"],
     ".pdf": [b"%PDF"],
 }
@@ -57,6 +58,11 @@ def validate_file_signature(content: bytes, ext: str) -> bool:
     # Special handling for OGG (OggS)
     if ext.lower() == ".ogg":
         return header.startswith(b"OggS")
+
+    # MP4-family files open with a box whose size varies by recorder (Safari's
+    # differs from Android's), followed by "ftyp".
+    if signatures == [b"ftyp"]:
+        return header[4:8] == b"ftyp"
 
     # Check other signatures
     for sig in signatures:

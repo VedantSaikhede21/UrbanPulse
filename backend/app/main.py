@@ -29,7 +29,9 @@ from app.routers.agents import router as agents_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
 from app.services import agent_logs, audit, notifications, officers, phone_link, pipeline, tickets
+from app.services.image_opt import read_gps
 from app.services.storage import get_storage
+from app.services.twilio_service import validate_file_signature
 from app.routers.health import router as health_router
 from app.schemas.auth import MeResponse
 from app.schemas.tickets import NotificationOut, TicketOut, PublicTicketOut
@@ -195,82 +197,24 @@ class UpdateTicketStatusRequest(BaseModel):
 
 # ── File Upload ───────────────────────────────────────────
 
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".pdf"}
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a", ".ogg", ".pdf"}
 ALLOWED_MIME_TYPES = {
     "image/jpeg", "image/png", "image/webp",
     "video/mp4", "video/quicktime", "video/webm",
     "audio/mpeg", "audio/wav", "audio/mp4", "audio/x-m4a",
+    "audio/webm", "audio/ogg", "audio/x-wav", "image/avif",
     "application/pdf"
 }
 
-# File signature (magic bytes) validation for actual file type verification
-# Maps extension -> list of valid magic byte sequences at file start
-FILE_SIGNATURES = {
-    ".jpg": [b"\xFF\xD8\xFF"],
-    ".jpeg": [b"\xFF\xD8\xFF"],
-    ".png": [b"\x89\x50\x4E\x47\x0D\x0A\x1A\x0A"],
-    ".webp": [b"RIFF"],  # RIFF header, check for WEBP at offset 8
-    ".mp4": [b"\x00\x00\x00\x18ftypmp4", b"\x00\x00\x00\x1Cftypmp4", b"\x00\x00\x00\x20ftypmp4"],
-    ".mov": [b"\x00\x00\x00\x14ftypqt"],
-    ".webm": [b"\x1A\x45\xDF\xA3"],  # EBML header
-    ".mp3": [b"ID3", b"\xFF\xFB", b"\xFF\xF3", b"\xFF\xF2"],
-    ".wav": [b"RIFF"],
-    ".m4a": [b"\x00\x00\x00\x18ftypM4A", b"\x00\x00\x00\x1CftypM4A"],
-    ".pdf": [b"%PDF"],
+# The stored name follows the content, not the client's file name: a photo may
+# be re-encoded as JPEG, and the extension decides how it is served back.
+EXTENSION_BY_MIME = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/avif": ".avif",
+    "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm",
+    "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a", "audio/webm": ".webm", "audio/ogg": ".ogg",
+    "application/pdf": ".pdf",
 }
-
-def validate_file_signature(filepath: str, ext: str) -> bool:
-    """Verify file matches its extension by checking magic bytes."""
-    signatures = FILE_SIGNATURES.get(ext.lower())
-    if not signatures:
-        return True  # No signature check defined for this type
-
-    try:
-        with open(filepath, "rb") as f:
-            header = f.read(32)  # Read enough bytes for all signatures
-
-        # Special handling for WebP (RIFF + WEBP at offset 8)
-        if ext.lower() == ".webp":
-            return header.startswith(b"RIFF") and b"WEBP" in header[:16]
-
-        # Special handling for WAV (RIFF + WAVE at offset 8)
-        if ext.lower() == ".wav":
-            return header.startswith(b"RIFF") and b"WAVE" in header[:16]
-
-        # Check other signatures
-        for sig in signatures:
-            if header.startswith(sig):
-                return True
-        return False
-    except Exception:
-        return False
-
-
-def validate_file_signature_bytes(content: bytes, ext: str) -> bool:
-    """Same as validate_file_signature, but on in-memory bytes.
-
-    Phase 2.2 swap: the upload endpoint used to write the file to
-    disk first and then read it back to verify the magic bytes,
-    which is wasted I/O now that we have the bytes in memory
-    already. This is the bytes-only version, identical logic to
-    twilio_service.validate_file_signature but kept inline to
-    avoid coupling main.py to twilio_service.
-    """
-    signatures = FILE_SIGNATURES.get(ext.lower())
-    if not signatures:
-        return True
-
-    header = content[:32]
-
-    if ext.lower() == ".webp":
-        return header.startswith(b"RIFF") and b"WEBP" in header[:16]
-    if ext.lower() == ".wav":
-        return header.startswith(b"RIFF") and b"WAVE" in header[:16]
-    for sig in signatures:
-        if header.startswith(sig):
-            return True
-    return False
-
 
 async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     """Validate an uploaded file and return (content, ext, content_type).
@@ -278,7 +222,8 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     Shared by every upload route so a new endpoint cannot accidentally skip the
     magic-byte check or the size cap.
     """
-    content_type = file.content_type or ""
+    # Recorders send parameters, e.g. "audio/webm;codecs=opus".
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
     if content_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=400, detail=f"MIME type {content_type} not allowed")
     ext = (os.path.splitext(file.filename or "file")[1] or ".bin").lower()
@@ -296,11 +241,13 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
             raise HTTPException(status_code=413, detail=f"File exceeds maximum size of {MAX_UPLOAD_SIZE // (1024*1024)} MB")
         chunks.append(chunk)
     content = b"".join(chunks)
+    if not content:
+        raise HTTPException(status_code=400, detail="The file is empty")
 
     # Validate actual file type via magic bytes (signature check)
     # BEFORE we hand the bytes to the storage backend. This keeps
     # the same security guarantee as the previous local-disk path.
-    if not validate_file_signature_bytes(content, ext):
+    if not validate_file_signature(content, ext):
         raise HTTPException(status_code=400, detail=f"File content does not match extension {ext} — possible type spoofing")
 
     # Phase 5: downscale / recompress image uploads before they
@@ -314,7 +261,7 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid image: {e}")
 
-    return content, ext, content_type
+    return content, EXTENSION_BY_MIME[content_type], content_type
 
 
 @app.post("/api/upload", response_model=UploadResponse)
@@ -326,12 +273,23 @@ async def upload_file(
 ):
     content, ext, content_type = await read_validated_upload(file)
 
+    gps = None
+    if content_type.startswith("image/"):
+        # The stored copy has no metadata, so read the original again.
+        await file.seek(0)
+        gps = read_gps(await file.read())
+
     storage = get_storage()
     # Save the validated bytes through the configured backend. The
     # returned key is what gets stored in the database; main.py
     # never sees a real URL — that is the storage backend's job.
     key = storage.save_bytes(content, ext, content_type, prefix="uploads")
-    return {"url": storage.public_url(key), "key": key}
+    return {
+        "url": storage.public_url(key),
+        "key": key,
+        "latitude": gps[0] if gps else None,
+        "longitude": gps[1] if gps else None,
+    }
 
 
 @app.post("/api/tickets/{ticket_id}/closure-media")
@@ -343,7 +301,10 @@ async def upload_closure_media(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Store an officer's closure photo and return the URL to submit.
+    """Store an officer's closure photo and return the key to submit.
+
+    `closure_media_url` is what /resolve stores, so it is the permanent key;
+    `url` is for preview only.
 
     The officer queue has always offered "Take / upload closure photo" as the
     primary way to close a ticket, but this endpoint did not exist, so that
@@ -355,7 +316,11 @@ async def upload_closure_media(
     if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Only staff can upload closure evidence")
 
-    ticket = db.query(Ticket).filter(Ticket.id == uuid.UUID(ticket_id)).first()
+    try:
+        ticket_uuid = uuid.UUID(ticket_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_uuid).first()
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
     # A field officer may only attach evidence to their own queue. Department
@@ -367,7 +332,7 @@ async def upload_closure_media(
     storage = get_storage()
     key = storage.save_bytes(content, ext, content_type, prefix=f"closures/{ticket_id}")
     url = storage.public_url(key)
-    return {"closure_media_url": url, "url": url, "media_url": url, "key": key}
+    return {"closure_media_url": key, "url": url, "media_url": url, "key": key}
 
 
 # ── Notifications ─────────────────────────────────────────
