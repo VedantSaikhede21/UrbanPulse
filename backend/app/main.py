@@ -224,9 +224,12 @@ async def read_validated_upload(file: UploadFile) -> tuple[bytes, str, str]:
     """
     # Recorders send parameters, e.g. "audio/webm;codecs=opus".
     content_type = (file.content_type or "").split(";")[0].strip().lower()
+    ext = (os.path.splitext(file.filename or "file")[1] or ".bin").lower()
+    if content_type in ("", "application/octet-stream"):
+        # Some browsers do not know a camera file's type; go by its name.
+        content_type = next((m for m, e in EXTENSION_BY_MIME.items() if e == ext), content_type)
     if content_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=400, detail=f"MIME type {content_type} not allowed")
-    ext = (os.path.splitext(file.filename or "file")[1] or ".bin").lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"File type {ext} not allowed")
 

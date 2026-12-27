@@ -226,3 +226,9 @@ async def test_twilio_voice_note_follows_the_redirect_and_is_stored(local):
     assert await service.download_media("https://evil.example/m", "audio/ogg") is None
     assert await service.download_media("https://api.twilio.com/m", "text/html") is None
     local.delete(key)
+
+
+def test_upload_with_an_unknown_browser_type_goes_by_the_file_name(local):
+    response = _upload("p.jpg", _photo(gps=False), "application/octet-stream")
+    assert response.status_code == 200, response.text
+    local.delete(response.json()["key"])
