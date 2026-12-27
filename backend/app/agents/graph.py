@@ -494,6 +494,11 @@ def deduplication_agent(state: TicketState) -> Dict[str, Any]:
                     WHERE category = :category
                       AND status NOT IN ('verified', 'resolved')
                       AND id != :current_id
+                      AND duplicate_of_id IS NULL
+                      AND is_duplicate IS NOT TRUE
+                      AND is_spam IS NOT TRUE
+                      AND created_at <= COALESCE(
+                          (SELECT created_at FROM tickets WHERE id = :current_id), now())
                       AND ST_DWithin(
                           location_geom,
                           ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
@@ -762,16 +767,26 @@ def _analytics_resolve(state: TicketState) -> Dict[str, Any]:
 # ────────────────────────────────────────────────────────
 #  Build triage and verification graphs
 # ────────────────────────────────────────────────────────
+def _timed(node):
+    """Stamp the node's trace entry with how long the node took."""
+    def run(state: TicketState) -> Dict[str, Any]:
+        started = time.monotonic()
+        result = node(state)
+        if result.get("trace_logs"):
+            result["trace_logs"][-1]["latency_ms"] = int((time.monotonic() - started) * 1000)
+        return result
+    return run
+
 def _build_triage_graph():
     g = StateGraph(TicketState)
-    g.add_node("cx_agent", cx_agent)
-    g.add_node("vision_agent", vision_agent)
-    g.add_node("trust_fraud_agent", trust_fraud_agent)
-    g.add_node("deduplication_agent", deduplication_agent)
-    g.add_node("priority_agent", priority_agent)
-    g.add_node("routing_agent", routing_agent)
-    g.add_node("escalation_agent", escalation_agent)
-    g.add_node("analytics_agent", _analytics_triage)
+    g.add_node("cx_agent", _timed(cx_agent))
+    g.add_node("vision_agent", _timed(vision_agent))
+    g.add_node("trust_fraud_agent", _timed(trust_fraud_agent))
+    g.add_node("deduplication_agent", _timed(deduplication_agent))
+    g.add_node("priority_agent", _timed(priority_agent))
+    g.add_node("routing_agent", _timed(routing_agent))
+    g.add_node("escalation_agent", _timed(escalation_agent))
+    g.add_node("analytics_agent", _timed(_analytics_triage))
 
     g.set_entry_point("cx_agent")
     g.add_edge("cx_agent", "vision_agent")
@@ -787,8 +802,8 @@ def _build_triage_graph():
 
 def _build_verification_graph():
     g = StateGraph(TicketState)
-    g.add_node("verification_agent", verification_agent)
-    g.add_node("analytics_agent", _analytics_resolve)
+    g.add_node("verification_agent", _timed(verification_agent))
+    g.add_node("analytics_agent", _timed(_analytics_resolve))
 
     g.set_entry_point("verification_agent")
     g.add_edge("verification_agent", "analytics_agent")
