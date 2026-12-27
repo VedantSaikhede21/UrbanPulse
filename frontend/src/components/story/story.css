@@ -43,9 +43,10 @@ html.is-home body { background: #a9d2f0; }
 .sd-pill {
   display: inline-flex; align-items: center; justify-content: center; height: 42px; padding: 0 20px;
   border-radius: 99px; background: var(--pink); color: var(--ink); font-weight: 600; white-space: nowrap;
-  transition: background 0.18s;
+  transition: 0.18s; transition-property: background, scale;
 }
 .sd-pill:hover { background: var(--petal); }
+.sd-pill:active { scale: 0.95; }
 .sd-big { height: 54px; padding: 0 28px; font-size: 18px; }
 .sd-underlined { padding: 4px 0; border-bottom: 1.5px solid currentColor; }
 .sd-actions { display: flex; flex-wrap: wrap; gap: 28px; align-items: center; }

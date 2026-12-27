@@ -22,9 +22,11 @@
 @layer components {
   /* Buttons: pink for the one main step on a page, outlined for the rest. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full font-semibold whitespace-nowrap transition-colors duration-200;
+    @apply inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full font-semibold whitespace-nowrap duration-200;
+    transition-property: color, background-color, border-color, scale;
     @apply border-[1.5px] border-ink/25 text-ink hover:border-ink disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:border-ink/25;
   }
+  .btn:active:not(:disabled) { scale: 0.96; }
   .btn-main { @apply bg-pink border-pink hover:bg-petal hover:border-petal disabled:hover:bg-pink; }
   .btn-dark { @apply bg-forest border-forest text-paper hover:bg-ink hover:border-ink; }
   .btn-sm { @apply h-9 px-4 text-sm; }
