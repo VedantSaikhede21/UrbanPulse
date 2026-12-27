@@ -25,7 +25,7 @@ const NAV = [
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const { pathname } = useLocation();
   const hideNav = pathname.startsWith('/auth/');
-  // The home page opens with a full-screen story that carries its own menu.
+  // The home page has its own menu and footer, in its own colors.
   const isHome = pathname === '/';
   // A signed-in visitor gets a way back to their own pages, not a login link.
   const { user } = useAuth();
@@ -104,6 +104,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
         {children}
       </main>
 
+      {!isHome && (
       <footer className="border-t border-border-default px-6 py-6">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 text-[11px] font-mono text-text-quaternary sm:flex-row">
           <span>© {new Date().getFullYear()} UrbanPulse AI. Built for Indian municipal infrastructure.</span>
@@ -114,6 +115,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
           </nav>
         </div>
       </footer>
+      )}
     </div>
   );
 };
