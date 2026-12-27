@@ -9,7 +9,7 @@ for turning that log stream into a cost signal.
 ```json
 {
   "event": "gemini_call",
-  "model": "gemini-2.5-flash",
+  "model": "gemini-flash-lite-latest",
   "agent": "vision",
   "latency_ms": 1234,
   "input_chars": 412,

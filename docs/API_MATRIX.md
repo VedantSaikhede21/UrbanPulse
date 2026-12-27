@@ -1,68 +1,74 @@
 # API Matrix
 
-> Maps every backend endpoint to its frontend consumer(s), status, and owner.
-> Reconciled against release baseline `806dc7a` (backend) — 18 routes verified
-> in `backend/app/main.py`. Endpoints not listed here do not exist.
+Every backend endpoint and what it is for. While the backend is running, the
+same list with full request and response shapes is at `/docs`. Access is
+checked by the API itself, not only hidden in the interface.
 
----
+## Reports
 
-| Method | Endpoint | Frontend Page(s) | Status | Owner | Notes |
-|--------|----------|------------------|--------|-------|-------|
-| GET | `/api/health` | — | ✅ Ready | Backend | Health check, used by deployment |
-| GET | `/api/health/ready` | — | ✅ Ready | Backend | Readiness probe (503 while DB unreachable) |
-| POST | `/api/demo/seed` | — | ✅ Ready | Backend | Dev-only re-seed (403 outside development) |
-| POST | `/api/upload` | ReportIssue | ✅ Ready | Backend | Authenticated file upload (photo/voice) |
-| GET | `/api/me` | OfficerProfile, Settings | ✅ Ready | Backend | Current user identity (JWT) |
-| GET | `/api/notifications` | Notifications | ✅ Ready | Backend | Citizen-scoped status notifications |
-| POST | `/api/tickets` | ReportIssue | ✅ Ready | Backend | Creates ticket, triggers agent pipeline |
-| GET | `/api/tickets` | CitizenDashboard, OfficerQueue, PublicMap, CityAnalytics, EscalationMonitor, IncidentMap, Profile, DepartmentDashboard, DepartmentAnalytics, OfficerManagement, AdminDashboard, AuditLog, UserManagement | ✅ Ready | Backend | List tickets (role-filtered) |
-| GET | `/api/tickets/near` | — | ✅ Ready | Backend | Public spatial query (PostGIS radius) |
-| GET | `/api/tickets/{id}` | ReportDetail | ✅ Ready | Backend | Single ticket (citizen ownership enforced) |
-| PATCH | `/api/tickets/{id}/status` | OfficerQueue | ✅ Ready | Backend | Status transitions (staff only, 403 for citizens) |
-| POST | `/api/tickets/{id}/resolve` | OfficerQueue | ✅ Ready | Backend | Resolution with closure photo + Verification Agent |
-| DELETE | `/api/tickets/{id}` | — | ✅ Ready | Backend | Dev-gated delete (403 outside development) |
-| GET | `/api/tickets/{id}/process` | ProcessingPage, LiveAgentTrace | ✅ Ready | Backend | 8-agent SSE pipeline stream |
-| GET | `/api/trace/{id}` | — | ⚠️ Stub | Backend | Returns empty steps; use `/process` for live SSE |
-| GET | `/api/officers/queue` | OfficerQueue, OfficerProfile, AdminDashboard | ✅ Ready | Backend | Officer queue (staff only, 403 for citizens) |
-| GET | `/api/analytics/wards` | WardHealth, PublicMap, RoleLayout, DepartmentAnalytics | ✅ Ready | Backend | Per-ward UHS scores |
-| GET | `/api/analytics/city-pulse` | WardHealth, PublicMap, CityAnalytics, AgentMonitoring | ✅ Ready | Backend | City UHS, category trends, pulse alerts |
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| POST | `/api/upload` | Upload a photo or voice note for a report |
+| POST | `/api/tickets` | File a report and start triage |
+| GET | `/api/tickets` | List reports; the caller's role decides which ones and which fields |
+| GET | `/api/tickets/near` | Reports near a point |
+| GET | `/api/tickets/{ticket_id}` | One report |
+| GET | `/api/tickets/{ticket_id}/process` | Follow triage live (server-sent events) |
+| GET | `/api/tickets/{ticket_id}/trace` | The recorded decision of each agent |
+| PATCH | `/api/tickets/{ticket_id}/status` | Move a report to its next status |
+| POST | `/api/tickets/{ticket_id}/closure-media` | Upload the repair photo |
+| POST | `/api/tickets/{ticket_id}/resolve` | Mark as fixed and run the repair check |
+| POST | `/api/tickets/{ticket_id}/review` | Approve or return a repair |
+| PATCH | `/api/tickets/{ticket_id}/assign` | Give a report to another officer |
+| POST | `/api/tickets/{ticket_id}/spam` | Mark as spam, or clear the mark |
+| POST | `/api/tickets/{ticket_id}/retry-triage` | Run triage again after a failure |
+| DELETE | `/api/tickets/{ticket_id}` | Delete a report (development only) |
 
----
+## Accounts and staff
 
-## Legend
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/api/me` | The signed-in user and their role |
+| PUT | `/api/me/name` | Change the display name |
+| GET, PUT | `/api/me/preferences` | Saved settings |
+| POST | `/api/citizen/link-phone` | Link a WhatsApp number with a code |
+| POST | `/api/staff-requests` | Ask for staff access |
+| GET | `/api/staff-requests/mine` | The caller's own request |
+| GET | `/api/staff-requests` | Requests waiting for a decision |
+| PATCH | `/api/staff-requests/{request_id}` | Approve or reject a request |
+| GET, POST | `/api/officers` | List or add staff |
+| PATCH | `/api/officers/{officer_id}` | Change or deactivate a staff account |
+| GET | `/api/officers/queue` | The officer's work queue |
 
-| Status | Meaning |
-|--------|---------|
-| ✅ Ready | Endpoint exists and is used by the release build |
-| ⚠️ Stub | Endpoint exists but returns placeholder data |
-| 🔲 Stub | Endpoint not yet created or returns mock data |
-| ❌ Missing | Not yet identified or planned |
+## Notifications
 
-## Frontend-to-API Dependency Graph
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/api/notifications` | The resident's updates |
+| PATCH | `/api/notifications/{notification_id}/read` | Mark one as read |
+| POST | `/api/notifications/mark-all-read` | Mark all as read |
 
-```
-Landing (static) → no API calls
-ReportIssue → POST /api/tickets, POST /api/upload
-ProcessingPage → GET /api/tickets/{id}/process (SSE)
-ReportDetail → GET /api/tickets/{id}
-CitizenDashboard → GET /api/tickets
-Notifications → GET /api/notifications
-OfficerQueue → GET /api/officers/queue, PATCH /api/tickets/{id}/status, POST /api/tickets/{id}/resolve
-OfficerProfile → GET /api/me, GET /api/officers/queue
-PublicMap → GET /api/tickets, GET /api/analytics/wards, GET /api/analytics/city-pulse
-WardHealth → GET /api/analytics/wards, GET /api/analytics/city-pulse
-LiveAgentTrace → GET /api/tickets/{id}/process (SSE)
-CityAnalytics → GET /api/tickets, GET /api/analytics/city-pulse
-EscalationMonitor → GET /api/tickets
-IncidentMap → GET /api/tickets
-DepartmentDashboard → GET /api/tickets
-DepartmentAnalytics → GET /api/tickets, GET /api/analytics/wards
-OfficerManagement → GET /api/tickets
-AdminDashboard → GET /api/tickets, GET /api/officers/queue
-AgentMonitoring → GET /api/analytics/city-pulse
-AuditLog → GET /api/tickets
-UserManagement → GET /api/tickets
-Settings → GET /api/me
-```
+## Rules, analytics and records
 
-This matrix should be updated whenever a new endpoint is added or a stub is replaced.
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET, PUT | `/api/sla` | Deadline for each category |
+| GET, PUT | `/api/routing` | Department for each category |
+| GET | `/api/analytics/wards` | Health score of each area |
+| GET | `/api/analytics/city-pulse` | City score, trends and alerts |
+| GET | `/api/analytics/summary` | City-wide totals |
+| GET | `/api/agents/metrics` | What each agent did, how fast, and how often it fell back |
+| GET | `/api/audit` | Audit log of staff actions |
+
+## Location, WhatsApp and service health
+
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET | `/api/geocode/search` | Find a place by name |
+| GET | `/api/geocode/reverse` | Name the place at a pin |
+| POST | `/api/whatsapp/webhook` | Incoming Twilio messages |
+| GET | `/api/whatsapp/health` | Whether WhatsApp is set up |
+| GET | `/api/health` | Is the service up, and what is configured |
+| GET | `/api/health/ready` | Readiness probe |
+| GET | `/api/health/external` | State of outside services |
+| POST | `/api/demo/seed` | Load sample data (development only) |
