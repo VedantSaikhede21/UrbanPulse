@@ -8,6 +8,11 @@ from pydantic import BaseModel, Field
 from langgraph.graph import StateGraph, END
 from sqlalchemy import text, func
 
+from app.services.evidence import load_media
+
+# A hung call would otherwise hold a ticket in "processing" indefinitely.
+GEMINI_TIMEOUT_MS = 30_000
+
 # ────────────────────────────────────────────────────────
 #  Gemini client initialisation (lazy — works without key)
 # ────────────────────────────────────────────────────────
@@ -17,7 +22,10 @@ try:
     from app.config import settings
     GEMINI_MODEL = getattr(settings, "GEMINI_MODEL", None) or "gemini-flash-lite-latest"
     if settings.GEMINI_API_KEY:
-        _gemini_client = genai.Client(api_key=settings.GEMINI_API_KEY)
+        _gemini_client = genai.Client(
+            api_key=settings.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS),
+        )
         GEMINI_AVAILABLE = True
     else:
         _gemini_client = None
@@ -81,7 +89,6 @@ def _ask_gemini(prompt: str, fallback: str) -> str:
     """Call Gemini 2.5 Flash and return text, or return fallback on any error."""
     if not GEMINI_AVAILABLE or _gemini_client is None:
         return fallback
-    import time
     started = time.monotonic()
     try:
         resp = _gemini_client.models.generate_content(
@@ -128,18 +135,21 @@ def _ask_gemini(prompt: str, fallback: str) -> str:
 
 
 def _ask_gemini_with_images(prompt: str, image_urls: List[str], fallback: str) -> str:
-    """Multimodal Gemini call with one or more image URLs."""
+    """Multimodal Gemini call with one or more stored images.
+
+    Returns the fallback unless every image named can be read: an answer about
+    a photo the model never saw is worse than no answer.
+    """
     if not GEMINI_AVAILABLE or _gemini_client is None or types is None:
         return fallback
-    import time
+    media = [load_media(url) for url in image_urls if url]
+    if not media or any(m is None or not m[1].startswith("image/") for m in media):
+        return fallback
     started = time.monotonic()
+    n_images = len(media)
     try:
         parts: List[Any] = [types.Part.from_text(text=prompt)]
-        n_images = 0
-        for url in image_urls:
-            if url:
-                parts.append(types.Part.from_uri(file_uri=url, mime_type="image/jpeg"))
-                n_images += 1
+        parts += [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in media]
         resp = _gemini_client.models.generate_content(
             model=GEMINI_MODEL,
             contents=[types.Content(role="user", parts=parts)],
@@ -181,12 +191,14 @@ def _ask_gemini_with_audio(prompt: str, audio_url: str, fallback: str) -> str:
     """Multimodal Gemini call with an audio note — transcribes + translates in one call."""
     if not GEMINI_AVAILABLE or _gemini_client is None or types is None or not audio_url:
         return fallback
-    import time
+    media = load_media(audio_url)
+    if media is None:
+        return fallback
     started = time.monotonic()
     try:
         parts: List[Any] = [
             types.Part.from_text(text=prompt),
-            types.Part.from_uri(file_uri=audio_url, mime_type="audio/webm"),
+            types.Part.from_bytes(data=media[0], mime_type=media[1]),
         ]
         resp = _gemini_client.models.generate_content(
             model=GEMINI_MODEL,

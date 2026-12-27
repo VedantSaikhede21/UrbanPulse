@@ -29,8 +29,8 @@ class _FakePart:
         return {"text": text}
 
     @classmethod
-    def from_uri(cls, file_uri, mime_type):
-        return {"uri": file_uri, "mime": mime_type}
+    def from_bytes(cls, data, mime_type):
+        return {"data": data, "mime": mime_type}
 
 
 class _FakeContent:
@@ -66,6 +66,10 @@ def fake_gemini(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(agent_graph, "_gemini_client", fake_client)
     monkeypatch.setattr(agent_graph, "GEMINI_AVAILABLE", True)
     monkeypatch.setattr(agent_graph, "types", _FakeTypes)
+    monkeypatch.setattr(
+        agent_graph, "load_media",
+        lambda ref: (b"x", "audio/webm" if ref.endswith("webm") else "image/jpeg"),
+    )
     return calls
 
 
@@ -116,7 +120,7 @@ def test_ask_gemini_failure_logs_error(fake_gemini, monkeypatch):
 
 def test_ask_gemini_with_images_counts_input_images(fake_gemini):
     with structlog.testing.capture_logs() as cap:
-        urls = ["https://example.com/a.jpg", "", "https://example.com/b.jpg"]
+        urls = ["/uploads/a.jpg", "", "/uploads/b.jpg"]
         out = agent_graph._ask_gemini_with_images("classify", urls, "fallback")
 
     assert out == "ok-response"
@@ -130,7 +134,7 @@ def test_ask_gemini_with_images_counts_input_images(fake_gemini):
 
 def test_ask_gemini_with_audio_marks_has_audio(fake_gemini):
     with structlog.testing.capture_logs() as cap:
-        out = agent_graph._ask_gemini_with_audio("transcribe", "https://x/a.webm", "fallback")
+        out = agent_graph._ask_gemini_with_audio("transcribe", "/uploads/a.webm", "fallback")
 
     assert out == "ok-response"
     recs = _gemini_calls(cap)
