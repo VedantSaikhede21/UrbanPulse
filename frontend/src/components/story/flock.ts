@@ -16,7 +16,7 @@ export function createFlock(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d')!;
   const poses = Array.from({ length: POSES }, (_, i) => {
     const image = new Image();
-    image.src = `/story/img/bird-${i}.webp`;
+    image.src = `/story/v2/img/bird-${i}.webp`;
     return image;
   });
 

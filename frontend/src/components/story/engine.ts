@@ -29,7 +29,7 @@ export const CHAPTERS = [
   { name: 'City', at: 13.4 },
 ];
 
-export const TIDE_BANDS = ['#C3D3BD', '#9DB79A', '#5F8A70', '#2C5B45', '#12402F'];
+export const TIDE_BANDS = ['#DCE5D6', '#9DB79A', '#5C8F72', '#2B7350', '#0B5A3C'];
 const BAND_OFFSET = [0, 26, 64, 116, 186];
 
 const INK = '#08231A';

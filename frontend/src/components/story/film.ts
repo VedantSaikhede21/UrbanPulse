@@ -39,7 +39,7 @@ export function createFilm(canvas: HTMLCanvasElement, onProgress: (done: number)
     while (next < queue.length && !stopped) {
       const [reel, i] = queue[next++];
       const image = new Image();
-      image.src = `/story/frames/${PREFIX[reel]}${String(i).padStart(3, '0')}.webp`;
+      image.src = `/story/v2/frames/${PREFIX[reel]}${String(i).padStart(3, '0')}.webp`;
       try {
         await image.decode();
         images[reel][i] = image;

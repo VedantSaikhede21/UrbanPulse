@@ -8,10 +8,10 @@ interface Check {
   picture: React.ReactNode;
 }
 
-const FOREST = '#12402F';
+const FOREST = '#0B5A3C';
 const SAGE = '#9DB79A';
 const PALE = '#DCE6D6';
-const PINK = '#FF3D94';
+const PINK = '#F2709C';
 const INK = '#08231A';
 
 const Picture: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -36,7 +36,7 @@ export const CHECKS: Check[] = [
     picture: (
       <Picture>
         <image
-          href="/story/img/photo.webp" x="0" y="-86" width="388" height="256"
+          href="/story/v2/img/photo.webp" x="0" y="-86" width="388" height="256"
           preserveAspectRatio="xMidYMid slice" style={{ clipPath: 'inset(86px 0 30px 0 round 8px)' }}
         />
         <path
