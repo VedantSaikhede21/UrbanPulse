@@ -74,8 +74,8 @@ class TestWhatsAppWebhook:
             "From": f"whatsapp:{phone}",
             "Body": "Pothole here",
             "NumMedia": "0",
-            "Latitude": "12.9715",
-            "Longitude": "77.5945",
+            "Latitude": "19.0771",
+            "Longitude": "72.9986",
         }
 
         with patch("app.routers.whatsapp.twilio_service.send_whatsapp_message", new_callable=AsyncMock) as mock_send:
@@ -94,8 +94,8 @@ class TestWhatsAppWebhook:
         assert row is not None, "Ticket should be created"
         ticket_id, citizen_id, lat, lng, location_source, category, description = row
         assert location_source == "gps"
-        assert lat == 12.9715
-        assert lng == 77.5945
+        assert lat == 19.0771
+        assert lng == 72.9986
         assert category == "Roads & Potholes"  # keyword guess; pipeline mocked to not run
 
         # Verify citizen was created with phone
@@ -114,13 +114,13 @@ class TestWhatsAppWebhook:
 
         form_data = {
             "From": f"whatsapp:{phone}",
-            "Body": "Pothole on MG Road, Bangalore",
+            "Body": "Pothole on Palm Beach Road, Vashi",
             "NumMedia": "0",
         }
 
         # Mock geocoding to return high confidence
         with patch("app.routers.whatsapp.geocoding_service.geocode", new_callable=AsyncMock) as mock_geocode:
-            mock_geocode.return_value = (12.9715, 77.5945, 0.85, "MG Road, Bangalore, Karnataka, India")
+            mock_geocode.return_value = (19.0771, 72.9986, 0.85, "Palm Beach Road, Vashi, Navi Mumbai")
             with patch("app.routers.whatsapp.twilio_service.send_whatsapp_message", new_callable=AsyncMock) as mock_send:
                 mock_send.return_value = True
                 response = _make_webhook_request(client, form_data, env="development")
@@ -130,14 +130,14 @@ class TestWhatsAppWebhook:
         # Verify ticket created with geocoded source
         with db_engine.connect() as conn:
             row = conn.execute(
-                text("SELECT latitude, longitude, location_source FROM tickets WHERE description = 'Pothole on MG Road, Bangalore'")
+                text("SELECT latitude, longitude, location_source FROM tickets WHERE description = 'Pothole on Palm Beach Road, Vashi'")
             ).fetchone()
 
         assert row is not None, "Ticket should be created"
         lat, lng, location_source = row
         assert location_source == "geocoded"
-        assert lat == 12.9715
-        assert lng == 77.5945
+        assert lat == 19.0771
+        assert lng == 72.9986
 
     @pytest.mark.asyncio
     async def test_text_with_low_confidence_geocode_sends_retry_prompt_no_ticket(self, client, db_engine):
@@ -152,7 +152,7 @@ class TestWhatsAppWebhook:
 
         # Mock geocoding to return low confidence (below new threshold 0.3)
         with patch("app.routers.whatsapp.geocoding_service.geocode", new_callable=AsyncMock) as mock_geocode:
-            mock_geocode.return_value = (12.95, 77.60, 0.25, "Market, Bangalore")
+            mock_geocode.return_value = (19.08, 73.00, 0.25, "Market, Bangalore")
             with patch("app.routers.whatsapp.twilio_service.send_whatsapp_message", new_callable=AsyncMock) as mock_send:
                 mock_send.return_value = True
                 response = _make_webhook_request(client, form_data, env="development")
@@ -184,7 +184,7 @@ class TestWhatsAppWebhook:
 
         # First message - low confidence geocode (below new threshold 0.3)
         with patch("app.routers.whatsapp.geocoding_service.geocode", new_callable=AsyncMock) as mock_geocode:
-            mock_geocode.return_value = (12.95, 77.60, 0.25, "Market, Bangalore")
+            mock_geocode.return_value = (19.08, 73.00, 0.25, "Market, Bangalore")
             with patch("app.routers.whatsapp.twilio_service.send_whatsapp_message", new_callable=AsyncMock) as mock_send:
                 mock_send.return_value = True
                 response1 = _make_webhook_request(client, form_data, env="development")
@@ -220,16 +220,16 @@ class TestWhatsAppWebhook:
             "From": f"whatsapp:{phone}",
             "Body": "First report",
             "NumMedia": "0",
-            "Latitude": "12.9715",
-            "Longitude": "77.5945",
+            "Latitude": "19.0771",
+            "Longitude": "72.9986",
         }
 
         form_data2 = {
             "From": f"whatsapp:{phone}",
             "Body": "Second report",
             "NumMedia": "0",
-            "Latitude": "12.9716",
-            "Longitude": "77.5946",
+            "Latitude": "19.0772",
+            "Longitude": "72.9987",
         }
 
         with patch("app.routers.whatsapp.twilio_service.send_whatsapp_message", new_callable=AsyncMock) as mock_send:
@@ -265,8 +265,8 @@ class TestWhatsAppWebhook:
             "From": f"whatsapp:{phone}",
             "Body": "Test report",
             "NumMedia": "0",
-            "Latitude": "12.9715",
-            "Longitude": "77.5945",
+            "Latitude": "19.0771",
+            "Longitude": "72.9986",
         }
 
         # No signature header, production env
@@ -284,8 +284,8 @@ class TestWhatsAppWebhook:
             "From": f"whatsapp:{phone}",
             "Body": "Pipeline error test",
             "NumMedia": "0",
-            "Latitude": "12.9715",
-            "Longitude": "77.5945",
+            "Latitude": "19.0771",
+            "Longitude": "72.9986",
         }
 
         # Mock enqueue to raise exception
@@ -360,6 +360,26 @@ class TestSeparateMessages:
         self._send(client, phone, Body="Water pipe burst")
         [row] = self._tickets(db_engine, phone)
         assert row[1] == "Water Leak"
+
+    def test_typing_an_email_never_links_that_web_account(self, client, db_engine):
+        email = f"{uuid.uuid4().hex}@t.local"
+        with db_engine.begin() as conn:
+            conn.execute(text("INSERT INTO citizens (id, name, email) VALUES (:i, 'Web', :e)"),
+                         {"i": str(uuid.uuid4()), "e": email})
+        phone = _make_test_phone()
+        self._send(client, phone, Body=f"Water pipe burst, mail {email}")
+        reply, _ = self._send(client, phone, Latitude="19.03", Longitude="73.04")
+        assert "Profile page" in reply
+        assert len(self._tickets(db_engine, phone)) == 1
+        with db_engine.connect() as conn:
+            assert conn.execute(text("SELECT phone FROM citizens WHERE email = :e"), {"e": email}).scalar() is None
+
+    def test_a_pin_outside_the_city_is_asked_for_again(self, client, db_engine):
+        phone = _make_test_phone()
+        reply, _ = self._send(client, phone, Body="Pothole", Latitude="18.52", Longitude="73.85")
+        assert "outside the area" in reply and self._tickets(db_engine, phone) == []
+        self._send(client, phone, Latitude="19.0771", Longitude="72.9986")
+        assert len(self._tickets(db_engine, phone)) == 1
 
     def test_greeting_gets_help_and_creates_nothing(self, client, db_engine):
         phone = _make_test_phone()

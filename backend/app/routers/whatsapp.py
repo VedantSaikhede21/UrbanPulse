@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 import structlog
 
+from app.city import CITY_NAME, is_valid_point
 from app.config import settings
 from app.db.session import get_db
 from app.db.models import Citizen, Ticket, ProcessedMessage, SystemSetting
@@ -133,6 +134,9 @@ async def _geocode_text(text: str) -> Optional[tuple]:
     return None
 
 
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
 def _canonical_citizen(db: Session, citizen: Citizen) -> Citizen:
     """Follow the link left when a WhatsApp account is merged into a web one."""
     merged_into = getattr(citizen, "merged_into_id", None)
@@ -182,35 +186,15 @@ def _normalize_phone(from_number: str) -> str:
     return from_number
 
 
-def _get_or_create_citizen(db: Session, phone: str, name: Optional[str] = None, email: Optional[str] = None) -> Citizen:
-    """Lookup citizen by phone, create if not exists. Also checks for email match to link accounts."""
+def _get_or_create_citizen(db: Session, phone: str) -> Citizen:
+    """Find the citizen behind a phone number, or create one."""
     citizen = db.query(Citizen).filter(Citizen.phone == phone).first()
     if citizen:
         return _canonical_citizen(db, citizen)
-
-    # If email provided, check if there's a web citizen with this email
-    if email:
-        web_citizen = db.query(Citizen).filter(
-            Citizen.email == email,
-            Citizen.merged_into_id.is_(None),
-            Citizen.phone.is_(None)  # Web citizen without phone linked yet
-        ).first()
-        if web_citizen:
-            # Link this phone to the web citizen
-            web_citizen.phone = phone
-            if name and web_citizen.name == "Citizen":
-                web_citizen.name = name
-            db.commit()
-            db.refresh(web_citizen)
-            return web_citizen
-
-    # Create new citizen with phone as primary identifier
-    if email and db.query(Citizen).filter(Citizen.email == email).first():
-        email = None  # already someone's; a duplicate would fail the insert
     citizen = Citizen(
         phone=phone,
-        email=email or f"{phone}@whatsapp.urbanpulse",  # Placeholder email for phone-only users
-        name=name or f"Citizen {phone[-4:]}",
+        email=f"{phone}@whatsapp.urbanpulse",  # Placeholder for phone-only users
+        name=f"Citizen {phone[-4:]}",
         reputation_score=100,
     )
     db.add(citizen)
@@ -328,14 +312,8 @@ async def whatsapp_webhook(
     if not draft and not media_list and not location and (not body_text or _GREETING.fullmatch(body_text)):
         return await _reply(from_number, HELP_REPLY)
 
-    # Extract email from message body if present (for account linking)
-    email = None
-    email_match = re.search(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', body_text)
-    if email_match:
-        email = email_match.group(0).lower()
-
     # Get or create citizen (need citizen for retry count)
-    citizen = _get_or_create_citizen(db, phone, email=email)
+    citizen = _get_or_create_citizen(db, phone)
 
     # Download and rehost media now: Twilio's links do not last. What comes
     # back is a storage key, which is what the ticket holds.
@@ -370,8 +348,17 @@ async def whatsapp_webhook(
         if found:
             (lat, lng), location_source = found, "geocoded"
 
+    outside = lat is not None and not is_valid_point(lat, lng)
     pending = {"texts": texts, "photo": photo_key, "voice": voice_key}
     lost_media = " We could not save the file you sent, so please send it again." if media_failed else ""
+
+    if outside:
+        _save_draft(db, phone, pending)
+        return await _reply(
+            from_number,
+            f"That place is outside the area we cover in {CITY_NAME}. "
+            "Please share the location pin of the problem." + lost_media,
+        )
 
     if lat is None:
         _save_draft(db, phone, pending)
@@ -472,6 +459,9 @@ async def whatsapp_webhook(
         if enqueued else "Our team will review and categorize this shortly."
     )
     confirm_msg += " Reply 'status' any time to check on it." + lost_media
+    if _EMAIL.search(description):
+        # A typed email proves nothing, so the account is never linked from here.
+        confirm_msg += " To see this report in your web account, add this number on your Profile page."
 
     return await _reply(from_number, confirm_msg)
 
