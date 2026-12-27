@@ -127,10 +127,12 @@ app.add_middleware(
 
 
 @app.post("/api/demo/seed")
-async def demo_seed(authorization: str = Header(None)):
-    """Re-seed the database with demo data. Accessible only in development mode."""
+async def demo_seed(current_user: AuthUser = Depends(get_current_user)):
+    """Wipe and re-seed with demo data. Development mode and an admin only."""
     if settings.ENV != "development":
         raise HTTPException(status_code=403, detail="Demo seed is only available in development mode")
+    if current_user.role not in MANAGER_ROLES:
+        raise HTTPException(status_code=403, detail="Admin or super_admin role required")
 
     from app.db.seed import seed_db
     try:
