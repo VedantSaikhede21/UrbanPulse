@@ -14,11 +14,20 @@ const ENDINGS = [
 /** The same broken streetlight, ignored on the left and repaired on the right. */
 export const StreetEndings: React.FC = () => {
   const [bothLit, setBothLit] = useState(false);
+
+  /** The cursor is a torch: light falls on the street where it points. */
+  const pointTorch = (e: React.PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--torch-x', `${e.clientX - box.left}px`);
+    e.currentTarget.style.setProperty('--torch-y', `${e.clientY - box.top}px`);
+  };
+
   return (
     <section className="hm-street">
-      <div className="hm-street-pic">
+      <div className="hm-street-pic" onPointerMove={pointTorch}>
         <img src="/story/v2/img/street.webp" alt="A street at night. The left streetlight is dead, the right one is lit." loading="lazy" />
         <img className={`hm-lit ${bothLit ? 'is-on' : ''}`} src="/story/v2/img/street-both.webp" alt="" loading="lazy" />
+        <img className="hm-torch" src="/story/v2/img/street-both.webp" alt="" loading="lazy" />
         <div className="hm-head">
           <h2>One street. Two endings.</h2>
           <p>The same broken streetlight, reported at 8:43 in the morning.</p>
@@ -31,7 +40,7 @@ export const StreetEndings: React.FC = () => {
         {ENDINGS.map(({ title, lit, steps }) => (
           <div key={title} className={lit ? 'is-lit' : undefined}>
             <h3>{title}{lit && <small>an example, not a real case</small>}</h3>
-            <ol>{steps.map(([what, when]) => <li key={what}>{what}{when && <><br />{when}</>}</li>)}</ol>
+            <ol>{steps.map(([what, when], i) => <li key={what} style={{ '--n': i } as React.CSSProperties}>{what}{when && <><br />{when}</>}</li>)}</ol>
           </div>
         ))}
       </div>

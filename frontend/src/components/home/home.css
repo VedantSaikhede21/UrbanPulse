@@ -1,5 +1,5 @@
 /* The home page below the opening story. Names start with hm-; colors come from story.css. */
-.hm { background: var(--soft); color: var(--ink); font: 400 18px/1.4 'Anek Latin', system-ui, sans-serif; overflow-x: hidden; }
+.hm { background: var(--soft); color: var(--ink); font: 400 18px/1.4 'Anek Latin', system-ui, sans-serif; overflow-x: clip; }
 .hm h2, .hm h3, .hm dd:first-of-type, .hm-short {
   margin: 0; font-family: 'Gloock', Georgia, serif; font-weight: 400; letter-spacing: -0.012em; line-height: 1.02;
 }
@@ -20,6 +20,12 @@
 }
 .hm-street-pic .hm-lit { opacity: 0; transition: opacity 0.9s; }
 .hm-street-pic .hm-lit.is-on { opacity: 1; }
+.hm-street-pic .hm-torch {
+  opacity: 0; filter: brightness(1.75); transition: opacity 0.5s; pointer-events: none;
+  mask-image: radial-gradient(circle 230px at var(--torch-x, 50%) var(--torch-y, 50%), #000 10%, transparent), linear-gradient(transparent, #000 14%, #000 84%, transparent);
+  mask-composite: intersect;
+}
+@media (hover: hover) { .hm-street-pic:hover .hm-torch { opacity: 1; } }
 .hm-street .hm-head { padding-top: 5.5%; }
 .hm-street .hm-head p, .hm-endings li { color: var(--mist); }
 .hm-switch {
@@ -101,10 +107,10 @@
 .hm-pin { position: absolute; transform: translate(-50%, -100%); display: grid; justify-items: center; }
 .hm-pin i {
   display: grid; place-items: center; min-width: 44px; height: 44px; border-radius: 50%; font-style: normal; font-weight: 600; line-height: 1;
-  background: var(--card); border: 2px solid var(--ink); transition: background 0.2s;
+  background: var(--card); border: 2px solid var(--ink); transition: 0.25s var(--out); transition-property: background, translate;
 }
 .hm-pin::after { content: ''; width: 2px; height: 30px; background: var(--ink); }
-.hm-pin:hover i { background: var(--sage); }
+.hm-pin:hover i { background: var(--sage); translate: 0 -5px; }
 .hm-pin[aria-pressed='true'] i { background: var(--pink); }
 .hm-area {
   position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; align-items: center; gap: 44px;
@@ -132,6 +138,47 @@
 .hm-footer > span { font-size: 22px; font-weight: 600; }
 .hm-footer nav { display: flex; gap: 36px; }
 .hm-footer a:hover { text-decoration: underline; text-underline-offset: 6px; }
+
+/* ---------- movement tied to the scroll ----------
+   Only with motion on, and only where the browser can do it; otherwise
+   everything simply stands in its final place. */
+@supports (animation-timeline: view()) {
+  @media (min-width: 901px) {
+    .full-motion .hm :is(.hm-head > h2, .hm-head > p, .hm-numbers > div, .hm-record li, .hm-morning .sd-actions) {
+      animation: hm-rise linear both; animation-timeline: view(); animation-range: entry 0% cover 26%;
+    }
+    .full-motion .hm .hm-numbers > div:nth-child(2) { animation-range-end: cover 29%; }
+    .full-motion .hm .hm-numbers > div:nth-child(3) { animation-range-end: cover 32%; }
+    .full-motion .hm .hm-numbers > div:nth-child(4) { animation-range-end: cover 35%; }
+
+    /* The next section comes up as a sheet that widens over the one before it. */
+    .full-motion :is(.hm-flow, .hm-city) { z-index: 1; margin-top: -140px; animation: hm-sheet linear both; animation-timeline: view(); animation-range: entry 0% entry 75%; }
+    .full-motion .hm-city { z-index: 2; background: var(--soft); }
+    /* What shows beside the sheet while it is still narrow. */
+    .full-motion :is(.hm-street, .hm-flow)::after { content: ''; position: absolute; inset: 100% 0 auto; height: 110vh; background: inherit; }
+    .full-motion .hm-endings { padding-bottom: 240px; }
+    .full-motion .hm-flow { padding-bottom: 250px; }
+
+    /* The repaired street's line fills up; the other one never does. */
+    .full-motion .hm-endings .is-lit ol::before { transform-origin: left; animation: hm-fill linear both; animation-timeline: view(); animation-range: cover 12% cover 42%; }
+    .full-motion .hm-endings li { animation: hm-step linear both; animation-timeline: view(); animation-range: cover calc(8% + var(--n) * 7%) cover calc(16% + var(--n) * 7%); }
+
+    /* The city model opens from a window to the full width, then its pins land. */
+    .full-motion .hm-air > img { animation: hm-window linear both; animation-timeline: view(); animation-range: entry 5% cover 42%; }
+    .full-motion .hm-pin { animation: hm-pop linear both; animation-timeline: view(); animation-range: cover 22% cover 34%; }
+
+    /* Pictures move a little slower than the page. */
+    .full-motion .hm-street-pic, .full-motion .hm-morning { overflow: clip; }
+    .full-motion :is(.hm-street-pic, .hm-morning) > img { animation: hm-slow linear both; animation-timeline: view(); }
+  }
+}
+@keyframes hm-rise { from { opacity: 0; translate: 0 56px; } }
+@keyframes hm-sheet { from { clip-path: inset(0 7% -110vh 7% round 90px 90px 0 0); } to { clip-path: inset(0 0 -110vh 0 round 0 0 0 0); } }
+@keyframes hm-fill { from { transform: scaleX(0); } }
+@keyframes hm-step { from { opacity: 0.25; } }
+@keyframes hm-window { from { clip-path: inset(24% 24% 14% 24% round 40px); scale: 1.16; } to { clip-path: inset(0 0 0 0 round 0px); scale: 1; } }
+@keyframes hm-pop { from { opacity: 0; scale: 0.4; } }
+@keyframes hm-slow { from { translate: 0 -5%; scale: 1.1; } to { translate: 0 5%; scale: 1.1; } }
 
 @media (max-width: 1320px) {
   .hm-line li::before { left: 10px; }
