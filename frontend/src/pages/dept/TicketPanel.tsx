@@ -109,6 +109,19 @@ export const TicketPanel: React.FC<Props> = ({ ticket, officers, routing = null,
     }
   };
 
+  const setSpam = async (isSpam: boolean) => {
+    setBusy(true);
+    try {
+      await apiJson(`/api/tickets/${ticket.id}/spam`, { method: 'POST', body: JSON.stringify({ is_spam: isSpam }) });
+      toast({ type: 'success', title: isSpam ? 'Marked as spam' : 'Spam flag removed', message: isSpam ? 'It no longer shows on the public map.' : 'It counts as a normal report again.' });
+      onChanged();
+    } catch (err) {
+      toast({ type: 'error', title: 'Not saved', message: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Modal title={`${ticket.category} ${shortId(ticket.id)}`} onClose={onClose} wide>
       <div className="flex flex-wrap items-center gap-2">
@@ -141,7 +154,17 @@ export const TicketPanel: React.FC<Props> = ({ ticket, officers, routing = null,
           Directions ({ticket.latitude.toFixed(4)}, {ticket.longitude.toFixed(4)})
         </a>
         <Link to={`/shared/trace/${ticket.id}`} className={plainButton}>AI trace</Link>
+        {canSupervise(role) && (
+          <button type="button" className={plainButton} disabled={busy} onClick={() => setSpam(!ticket.is_spam)}>
+            {ticket.is_spam ? 'Not spam' : 'Mark as spam'}
+          </button>
+        )}
       </div>
+      {ticket.is_spam && (
+        <p className="rounded border border-status-progress/30 bg-status-progress/10 p-3 text-xs text-status-progress">
+          Held as possible spam. It is hidden from the public map until a supervisor clears it.
+        </p>
+      )}
 
       {canSupervise(role) && !isDone(ticket) && (
         <div className="space-y-2 border-t border-border-default pt-4">
