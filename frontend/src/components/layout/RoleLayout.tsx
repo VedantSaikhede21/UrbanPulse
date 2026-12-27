@@ -6,6 +6,8 @@ import { useToast } from '../ui/Toast';
 import { homeForRole } from './RoleGuard';
 import { apiFetch, apiUrl } from '../../lib/api';
 import { fetchPreferences } from '../../lib/preferences';
+import { avgUhs } from '../../lib/uhs';
+import { CommandPalette } from './CommandPalette';
 import {
   Menu, X, User, FileText, Map, AlertTriangle, BarChart2, CheckSquare, Settings, Play,
   HelpCircle, Home, Activity, Database, Users, Layers, ShieldCheck, LogOut
@@ -107,10 +109,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
         const res = await apiFetch('/api/analytics/wards');
         if (!res.ok) return;
         const wards = await res.json();
-        if (wards.length > 0) {
-          const avg = wards.reduce((s: number, w: { uhs_score: number }) => s + w.uhs_score, 0) / wards.length;
-          setUhsScore(Math.round(avg * 10) / 10);
-        }
+        setUhsScore(avgUhs(wards));
       } catch {
         // silent fail — keep last known value
       }
@@ -317,6 +316,8 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
         </div>
       </aside>
 
+        <CommandPalette items={[...currentNavItems, ...sharedNavItems]} />
+
         {/* Main Content Area */}
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
         {/* Top Navbar — sticky so identity + logout are always reachable */}
@@ -372,7 +373,7 @@ export const RoleLayout: React.FC<RoleLayoutProps> = ({ children }) => {
             <div className="hidden lg:flex items-center space-x-2 bg-brand-soft border border-brand-lime/10 px-3 py-1 rounded shrink-0">
               <Activity size={12} className="text-brand-lime animate-pulse shrink-0" />
               <span className="font-mono text-xs text-brand-lime whitespace-nowrap">
-                CITY UHS: <span className="font-bold">{uhsScore !== null ? uhsScore.toFixed(1) : '…'}</span>
+                CITY UHS: <span className="font-bold">{uhsScore !== null ? uhsScore.toFixed(1) : 'n/a'}</span>
               </span>
             </div>
 

@@ -61,7 +61,7 @@ export const KeyboardShortcutsHelp: React.FC = () => {
                 <div key={i} className="flex items-center justify-between py-1.5 px-2 rounded-md hover:bg-surface-raised transition-colors">
                   <span className="text-xs text-text-secondary">{s.description}</span>
                   <kbd className="flex items-center gap-0.5 text-[10px] font-mono">
-                    {s.ctrl && <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border-default text-text-tertiary">⌘</span>}
+                    {s.ctrl && <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border-default text-text-tertiary">Ctrl</span>}
                     {s.shift && <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border-default text-text-tertiary">⇧</span>}
                     {s.alt && <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border-default text-text-tertiary">⌥</span>}
                     <span className="px-1.5 py-0.5 rounded bg-surface-raised border border-border-default text-text-tertiary font-semibold">
