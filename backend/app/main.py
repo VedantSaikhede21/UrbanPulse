@@ -3,7 +3,7 @@ import json as _json
 import os
 import re
 import uuid
-from typing import Optional, List
+from typing import List, Literal, Optional
 
 from fastapi import FastAPI, Depends, Header, HTTPException, UploadFile, File, Request, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +14,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.limiter import limiter
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import queue
@@ -21,7 +22,7 @@ from app.agents import runtime
 from app.auth import scope
 from app.auth.deps import AuthUser, get_current_user, get_optional_user
 from app.config import settings
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.db.models import Citizen, Officer, Ticket
 from app.logging import configure_logging
 from app.routers.access import router as access_router
@@ -29,7 +30,9 @@ from app.routers.analytics import router as analytics_router
 from app.routers.agents import router as agents_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
-from app.services import agent_logs, audit, notifications, officers, phone_link, pipeline, tickets
+from app.services import (
+    agent_logs, audit, cache, evidence, notifications, officers, phone_link, pipeline, scoring, tickets,
+)
 from app.services.image_opt import read_gps
 from app.services.storage import get_storage
 from app.services.twilio_service import validate_file_signature
@@ -520,8 +523,52 @@ def update_ticket_status(
     return tickets.update_ticket_status(db, ticket_id, body.status, current_user.role, current_user.id)
 
 
+def _ticket_or_404(db: Session, ticket_id: str) -> Ticket:
+    try:
+        uuid.UUID(ticket_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+def _require_ticket_scope(db: Session, user: AuthUser, ticket: Ticket) -> None:
+    """Officers act on their own tickets, department heads on their department's."""
+    if user.role == "officer":
+        if str(ticket.assigned_officer_id) != user.id:
+            raise HTTPException(status_code=403, detail="This ticket is not assigned to you")
+    elif user.role == "dept_head":
+        head = db.query(Officer).filter(Officer.id == user.id).first()
+        if not head or not head.department_id or head.department_id != ticket.department_id:
+            raise HTTPException(status_code=403, detail="This ticket belongs to another department")
+
+
+def _repair_evidence(ticket: Ticket, submitted: str) -> str:
+    """Check the closure evidence and return what to store."""
+    value = (submitted or "").strip()
+    if not value:
+        raise HTTPException(status_code=400, detail="Add a photo of the finished repair.")
+    key = evidence.media_key(value)
+    if key is None:
+        # A link to somewhere else is kept, but the server never opens it, so
+        # the repair goes to a supervisor.
+        if value.startswith(("http://", "https://")) and len(value) <= 500:
+            return value
+        raise HTTPException(status_code=400, detail="That is not a photo or a web link.")
+    if key == evidence.media_key(ticket.original_media_url):
+        raise HTTPException(status_code=400, detail="This is the photo from the report. Add a new one of the repair.")
+    try:
+        get_storage().read_bytes(key)
+    except Exception:
+        raise HTTPException(status_code=400, detail="That photo could not be found. Upload it again.")
+    return key
+
+
+# A plain function so FastAPI runs the slow repair check off the event loop.
 @app.post("/api/tickets/{ticket_id}/resolve", response_model=TicketOut)
-async def resolve_ticket(
+def resolve_ticket(
     ticket_id: str,
     body: ResolveTicketRequest,
     db: Session = Depends(get_db),
@@ -532,13 +579,33 @@ async def resolve_ticket(
     if runtime.verification_graph is None:
         raise HTTPException(status_code=503, detail="Agent graphs not loaded")
 
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+    stored = _repair_evidence(ticket, body.closure_media_url)
+
+    # Claim the transition so two submissions cannot both run the check.
+    claimed = db.execute(
+        text("""
+            UPDATE tickets
+            SET status = 'resolved', closure_media_url = :media, verification_status = NULL,
+                updated_at = now()
+            WHERE id = :id AND (
+                status IN ('reported', 'assigned', 'in_progress', 'needs_review')
+                OR (status = 'resolved' AND (closure_media_url IS NULL
+                    OR updated_at < now() - interval '10 minutes'))
+            )
+        """),
+        {"media": stored, "id": ticket_id},
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This ticket is already closed or being checked.")
+    db.refresh(ticket)
 
     result = pipeline.run_verification(
-        ticket, body.closure_media_url, runtime.verification_graph, runtime.TicketState, db
+        ticket, stored, runtime.verification_graph, runtime.TicketState, db
     )
+    cache.invalidate_analytics_sync()
     audit.record_audit(
         db,
         user_id=current_user.id,
@@ -553,137 +620,173 @@ async def resolve_ticket(
     return result
 
 
+class ReviewTicketRequest(BaseModel):
+    decision: Literal["approve", "reopen"]
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+@app.post("/api/tickets/{ticket_id}/review", response_model=TicketOut)
+def review_ticket(
+    ticket_id: str,
+    body: ReviewTicketRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """A supervisor settles a repair the check could not verify."""
+    if current_user.role not in ("dept_head", "admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Department head access required")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+
+    approve = body.decision == "approve"
+    note = (body.note or "").strip()
+    reason = "A supervisor checked the repair and approved it." if approve else "A supervisor sent this back for more work."
+    if note:
+        reason = f"{reason} {note}"
+    claimed = db.execute(
+        text("""
+            UPDATE tickets
+            SET status = :status, verification_status = :verification,
+                verification_reason = :reason, updated_at = now()
+            WHERE id = :id AND status = 'needs_review'
+        """),
+        {
+            "status": "verified" if approve else "in_progress",
+            "verification": "verified" if approve else None,
+            "reason": reason,
+            "id": ticket_id,
+        },
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This ticket is not waiting for review.")
+    db.refresh(ticket)
+
+    notifications.notify_status_change(db, ticket)
+    if approve:
+        scoring.reward_verified_report(db, ticket)
+        scoring.move_ward_health(
+            db, ticket.id, ticket.latitude, ticket.longitude, ticket.severity, restore=True
+        )
+    cache.invalidate_analytics_sync()
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.review",
+        target_table="tickets",
+        record_id=ticket_id,
+        details={"decision": body.decision, "note": note},
+    )
+    return tickets.serialize_ticket(ticket)
+
+
+@app.post("/api/tickets/{ticket_id}/retry-triage", response_model=TicketOut)
+@limiter.limit("10/minute")
+def retry_triage(
+    request: Request,
+    ticket_id: str,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """Restart a failed, waiting or cut-off triage. Owner or staff."""
+    tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
+    claimed = db.execute(
+        text("""
+            UPDATE tickets SET processing_state = 'pending', updated_at = now()
+            WHERE id = :id AND (
+                processing_state IN ('failed', 'pending')
+                OR (processing_state = 'processing' AND updated_at < now() - :stale)
+            )
+        """),
+        {"id": ticket_id, "stale": queue.STALE_AFTER},
+    ).rowcount
+    db.commit()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="This report does not need to be sorted again.")
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.retry_triage",
+        target_table="tickets",
+        record_id=ticket_id,
+    )
+    background.add_task(queue.enqueue_triage, ticket_id)
+    return tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
+
+
 # ── Analytics ────────────────────────────────────────────
 
 # ── SSE pipeline ─────────────────────────────────────────
+
+# How long one stream waits for triage before asking the browser to reconnect.
+STREAM_SECONDS = 60
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {_json.dumps(payload)}\n\n"
+
 
 @app.get("/api/tickets/{ticket_id}/process")
 async def process_ticket_sse(
     ticket_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[AuthUser] = Depends(get_optional_user),
+    current_user: AuthUser = Depends(get_current_user),
 ):
-    try:
-        uuid.UUID(ticket_id)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=404, detail="Ticket not found")
+    """Stream a ticket's agent trace as it is written. Owner or staff.
 
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-
-    # Identity gate: when a Bearer token is present, only the owning citizen
-    # (or staff) may watch/trigger the pipeline; 404 hides other citizens'
-    # tickets. Native EventSource clients cannot send Authorization headers,
-    # so anonymous callers keep the capability-URL path — the ticket UUID is
-    # unguessable and the public nearby API no longer leaks full tickets.
-    if current_user is not None and current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000":
-        if ticket.citizen_id is None or str(ticket.citizen_id) != current_user.id:
-            raise HTTPException(status_code=404, detail="Ticket not found")
-
-    # Phase 2.1: SSE is now a *replay* channel, not a runner.
-    # If the pipeline has already run (completed / failed), we
-    # stream the persisted agent_logs back. We do NOT re-run
-    # the graph — that would defeat the point of the worker.
-    # If the pipeline is still pending / processing, we enqueue
-    # and stream a small "still working" event so the client
-    # knows the worker has the ticket; the worker doesn't
-    # push to the SSE channel (no broker between worker and
-    # HTTP), so the client polls /api/tickets/{id} until
-    # processing_state moves to 'completed' and re-opens the
-    # SSE stream if it wants the trace replay.
-    def replay_events() -> list[dict]:
-        events = [
-            {
-                'agent': entry.get('agent'),
-                'action': entry.get('action'),
-                'reasoning': entry.get('reasoning'),
-                'node': entry.get('node'),
-                'status': 'done',
-            }
-            for entry in agent_logs.list_trace(db, ticket_id)
-        ]
-        events.append({
-            'agent': 'Pipeline',
-            'action': 'Complete',
-            'node': 'END',
-            'status': 'done',
-            'result': {
-                'category': ticket.category,
-                'severity': ticket.severity,
-                'priority_score': ticket.priority_score,
-                'status': ticket.status,
-            },
-        })
-        return events
+    Ends with 'Complete', with an error, or, if triage is still going after
+    STREAM_SECONDS, with status 'waiting' so the browser reconnects.
+    """
+    tickets.get_ticket(db, ticket_id, current_user.role, current_user.id)
 
     async def event_stream():
-        if ticket.processing_state == "failed":
-            yield f"data: {_json.dumps({
-                'agent': 'Pipeline',
-                'action': 'Failed',
-                'node': 'END',
-                'status': 'error',
-                'reasoning': 'The AI pipeline could not finish this report. Open the report to retry later.',
-            })}\n\n"
-            return
+        yield ": open\n\n"
+        with SessionLocal() as session:
+            state = session.query(Ticket.processing_state).filter(Ticket.id == ticket_id).scalar()
+            if state == "pending":
+                await queue.enqueue_triage(ticket_id)
 
-        if ticket.processing_state == "completed":
-            for payload in replay_events():
-                yield f"data: {_json.dumps(payload)}\n\n"
-            return
-
-        if ticket.processing_state == "pending":
-            try:
-                from app.queue import enqueue_triage
-                await enqueue_triage(str(ticket.id))
-            except Exception:
-                pass
-
-        yield f"data: {_json.dumps({
-            'agent': 'Pipeline',
-            'action': 'Queued — the AI worker will process this ticket shortly.',
-            'node': 'WAIT',
-            'status': 'running',
-        })}\n\n"
-
-        deadline = asyncio.get_running_loop().time() + 90
-        while ticket.processing_state not in ("completed", "failed"):
-            if asyncio.get_running_loop().time() >= deadline:
-                yield f"data: {_json.dumps({
-                    'agent': 'Pipeline',
-                    'action': 'Still processing',
-                    'node': 'END',
-                    'status': 'error',
-                    'reasoning': 'The AI pipeline is taking longer than expected. The report is saved; open it from your dashboard.',
-                })}\n\n"
-                return
-            await asyncio.sleep(0.4)
-            try:
-                db.expire(ticket)
-                db.refresh(ticket)
-            except Exception:
-                yield f"data: {_json.dumps({
-                    'agent': 'Pipeline',
-                    'action': 'Disconnected',
-                    'node': 'END',
-                    'status': 'error',
-                    'reasoning': 'The pipeline status could not be refreshed. Open the report to check its current state.',
-                })}\n\n"
-                return
-
-        if ticket.processing_state == "failed":
-            yield f"data: {_json.dumps({
-                'agent': 'Pipeline',
-                'action': 'Failed',
-                'node': 'END',
-                'status': 'error',
-                'reasoning': 'The AI pipeline could not finish this report. Open the report to retry later.',
-            })}\n\n"
-            return
-
-        for payload in replay_events():
-            yield f"data: {_json.dumps(payload)}\n\n"
+            sent: set[str] = set()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + STREAM_SECONDS
+            while True:
+                session.rollback()  # start a fresh read
+                ticket = session.query(Ticket).filter(Ticket.id == ticket_id).first()
+                if ticket is None:
+                    yield _sse({"agent": "Pipeline", "node": "END", "status": "error",
+                                "reasoning": "This report no longer exists."})
+                    return
+                # Read the state before the rows, so a finished run is complete.
+                state = ticket.processing_state
+                for entry in agent_logs.list_trace(session, ticket_id):
+                    if entry["id"] not in sent:
+                        sent.add(entry["id"])
+                        yield _sse({
+                            "agent": entry["agent"], "action": entry["action"],
+                            "reasoning": entry["reasoning"], "node": entry["node"],
+                            "status": "done",
+                        })
+                if state == "completed":
+                    yield _sse({
+                        "agent": "Pipeline", "action": "Complete", "node": "END", "status": "done",
+                        "result": {
+                            "category": ticket.category,
+                            "severity": ticket.severity,
+                            "priority_score": ticket.priority_score,
+                            "status": ticket.status,
+                        },
+                    })
+                    return
+                if state == "failed":
+                    yield _sse({"agent": "Pipeline", "action": "Failed", "node": "END", "status": "error",
+                                "reasoning": "We could not finish sorting this report. It is saved; you can try again."})
+                    return
+                if loop.time() >= deadline:
+                    yield _sse({"agent": "Pipeline", "action": "Still working", "node": "WAIT", "status": "waiting"})
+                    return
+                session.rollback()  # do not hold a connection while waiting
+                await asyncio.sleep(0.5)
 
     return StreamingResponse(
         event_stream(),
@@ -828,7 +931,9 @@ def update_sla(
     if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Staff access required")
     previous_map = sla_service.get_sla_map(db)
-    updated_map = sla_service.upsert_sla_map(db, body.minutes_by_category)
+    # New times apply to reports filed or re-sorted from now on. Open tickets
+    # keep the deadline the resident was already shown.
+    updated_map = sla_service.upsert_sla_map(db, {**previous_map, **body.minutes_by_category})
     audit.record_audit(
         db,
         user_id=current_user.id,
