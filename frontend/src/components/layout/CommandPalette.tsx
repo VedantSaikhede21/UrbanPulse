@@ -41,7 +41,7 @@ export const CommandPalette: React.FC<{ items: Item[] }> = ({ items }) => {
   return (
     <Modal title="Go to a page" onClose={() => setOpen(false)}>
       <input
-        autoFocus
+        data-autofocus
         role="combobox"
         aria-expanded="true"
         aria-controls="palette-results"

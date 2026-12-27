@@ -47,7 +47,7 @@ export function useModalFocus(isOpen: boolean, onClose: () => void) {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
-    node?.focus();
+    (node?.querySelector<HTMLElement>('[data-autofocus]') ?? node)?.focus();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
