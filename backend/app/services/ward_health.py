@@ -4,7 +4,7 @@ This is the only definition of the score. ``HOW_IT_WORKS`` is what the site
 shows residents, so change the two together.
 """
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Optional
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -27,6 +27,19 @@ def score(total: int, fixed: int, overdue: int) -> float | None:
     if total < MIN_REPORTS:
         return None
     return round(50 * fixed / total + 50 * (total - overdue) / total, 1)
+
+
+def ward_name(db: Session, latitude: Optional[float], longitude: Optional[float]) -> Optional[str]:
+    if latitude is None or longitude is None:
+        return None
+    return db.execute(
+        text("""
+            SELECT name FROM wards
+            WHERE ST_Contains(boundary::geometry, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326))
+            LIMIT 1
+        """),
+        {"lng": longitude, "lat": latitude},
+    ).scalar()
 
 
 def ward_rows(db: Session) -> List[dict]:

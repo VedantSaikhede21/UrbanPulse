@@ -49,27 +49,11 @@ def test_a_crashing_check_leaves_needs_review(db):
     assert out["status"] == out["verification_status"] == "needs_review"
 
 
-@pytest.fixture()
-def ward(db):
-    wid = db.execute(text(
-        "INSERT INTO wards (name, boundary, uhs_score) VALUES (:n, "
-        "ST_GeomFromText('POLYGON((50 5,51 5,51 6,50 6,50 5))', 4326), 80) RETURNING id"
-    ), {"n": uuid.uuid4().hex}).scalar()
-    db.commit()
-    yield lambda: float(db.execute(text("SELECT uhs_score FROM wards WHERE id=:i"), {"i": wid}).scalar())
-    db.execute(text("DELETE FROM wards WHERE id=:i"), {"i": wid})
-    db.commit()
-
-
-def test_ward_score_is_lowered_once_and_restored_once(db, ward):
-    ticket = make_ticket(db, severity="high")
-    args = (db, ticket.id, 5.5, 50.5, "high")
-    for _ in range(3):
-        scoring.move_ward_health(*args, restore=False)
-    assert ward() == 76.5
-    for _ in range(3):
-        scoring.move_ward_health(*args, restore=True)
-    assert ward() == 80.0
+def test_the_analytics_step_names_the_area_and_changes_nothing(db):
+    before = db.execute(text("SELECT name, uhs_score FROM wards ORDER BY name")).all()
+    state = runtime.TicketState(ticket_id=str(uuid.uuid4()), latitude=19.0771, longitude=72.9986)
+    assert "Vashi" in graph.analytics_agent(state)["trace_logs"][-1]["reasoning"]
+    assert db.execute(text("SELECT name, uhs_score FROM wards ORDER BY name")).all() == before
 
 
 def test_reputation_rises_once_on_verification_and_falls_on_spam(db):

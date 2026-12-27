@@ -11,7 +11,7 @@ from sqlalchemy import text, func
 
 from app.services.evidence import load_media
 from app.services.routing import CATEGORIES, get_routing_map
-from app.services.scoring import move_ward_health
+from app.services import ward_health
 from app.services.sla import compute_expected_resolution
 
 # A hung call would otherwise hold a ticket in "processing" indefinitely.
@@ -713,40 +713,31 @@ Respond with ONLY valid JSON:
     }
 
 
-def analytics_agent(state: TicketState, mode: str = "triage") -> Dict[str, Any]:
-    """Keep the ward health score. A report lowers it once; a verified repair restores it once."""
-    restore = mode == "resolve"
-    if restore and state.verification_status != "verified":
-        reasoning = "Ward score unchanged until the repair is verified."
-    elif not restore and state.is_spam:
-        reasoning = "Ward score unchanged — this report is held for review."
+def analytics_agent(state: TicketState) -> Dict[str, Any]:
+    """Say where the report counts. The ward score itself is computed when read."""
+    if state.is_spam:
+        reasoning = "Left out of the ward health score while it is held as possible spam."
     else:
         db = _get_db_session()
         try:
-            reasoning = move_ward_health(
-                db, state.ticket_id, state.latitude, state.longitude, state.severity, restore
+            name = ward_health.ward_name(db, state.latitude, state.longitude)
+            reasoning = (
+                f"Counted in the {name} health score, which is worked out from all reports there."
+                if name else "Not counted in a health score: the location is outside the mapped areas."
             )
         except Exception as e:
-            logger.warning("analytics_uhs_update_failed", error=str(e))
+            logger.warning("analytics_ward_lookup_failed", error=str(e))
             db.rollback()
-            reasoning = "Ward score could not be updated this time."
+            reasoning = "The area could not be looked up this time."
         finally:
             db.close()
 
     logs = state.trace_logs + [{
         "agent": "Analytics Agent",
-        "action": "Updating Ward Urban Health Score",
+        "action": "Adding the report to its area",
         "reasoning": reasoning,
     }]
     return {"trace_logs": logs}
-
-
-def _analytics_triage(state: TicketState) -> Dict[str, Any]:
-    return analytics_agent(state, mode="triage")
-
-
-def _analytics_resolve(state: TicketState) -> Dict[str, Any]:
-    return analytics_agent(state, mode="resolve")
 
 
 # ────────────────────────────────────────────────────────
@@ -771,7 +762,7 @@ def _build_triage_graph():
     g.add_node("priority_agent", _timed(priority_agent))
     g.add_node("routing_agent", _timed(routing_agent))
     g.add_node("escalation_agent", _timed(escalation_agent))
-    g.add_node("analytics_agent", _timed(_analytics_triage))
+    g.add_node("analytics_agent", _timed(analytics_agent))
 
     g.set_entry_point("cx_agent")
     g.add_edge("cx_agent", "vision_agent")
@@ -788,7 +779,7 @@ def _build_triage_graph():
 def _build_verification_graph():
     g = StateGraph(TicketState)
     g.add_node("verification_agent", _timed(verification_agent))
-    g.add_node("analytics_agent", _timed(_analytics_resolve))
+    g.add_node("analytics_agent", _timed(analytics_agent))
 
     g.set_entry_point("verification_agent")
     g.add_edge("verification_agent", "analytics_agent")
