@@ -89,3 +89,36 @@ export function isOpenStatus(status: string): boolean {
 export function isResolvedStatus(status: string): boolean {
   return (RESOLVED_TICKET_STATUSES as readonly string[]).includes(status);
 }
+
+/** One plain sentence on what each status means for the person who reported. */
+const PLAIN: Record<string, string> = {
+  reported: 'Received. Waiting to be given to a department.',
+  assigned: 'Given to a field officer who has not started yet.',
+  in_progress: 'A field officer is working on it.',
+  needs_review: 'The repair could not be confirmed automatically, so a person has to check it.',
+  resolved: 'Marked as fixed. The repair has not been verified yet.',
+  verified: 'The repair was checked and the report is closed.',
+};
+
+export function statusDescription(status: string): string {
+  return PLAIN[status] ?? 'Waiting for the next update.';
+}
+
+interface Deadline {
+  status: string;
+  expected_resolution_at?: string | null;
+  escalated_at?: string | null;
+}
+
+/** Past the deadline and not yet fixed. */
+export function isOverdue(ticket: Deadline, now: Date = new Date()): boolean {
+  if (isResolvedStatus(ticket.status) || !ticket.expected_resolution_at) return false;
+  return now.getTime() > Date.parse(ticket.expected_resolution_at);
+}
+
+/** "Escalated" outranks "Overdue"; a fixed report shows neither. */
+export function deadlineFlag(ticket: Deadline): 'Escalated' | 'Overdue' | null {
+  if (isResolvedStatus(ticket.status)) return null;
+  if (ticket.escalated_at) return 'Escalated';
+  return isOverdue(ticket) ? 'Overdue' : null;
+}
