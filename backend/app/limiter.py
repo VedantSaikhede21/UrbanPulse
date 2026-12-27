@@ -31,6 +31,8 @@ if settings.REDIS_URL:
     limiter = Limiter(
         key_func=get_remote_address,
         storage_uri=settings.REDIS_URL,
+        # Without this, every limited endpoint answers 500 while Redis is down.
+        in_memory_fallback_enabled=True,
     )
 else:
     logger.warning(
