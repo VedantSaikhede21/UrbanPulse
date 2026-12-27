@@ -142,13 +142,13 @@ class TestUpdateSlaEndpoint:
             update_sla(body=body, db=MagicMock(), current_user=citizen)
         assert exc.value.status_code == 403
 
-    def test_officer_role_is_allowed_and_writes(self) -> None:
+    def test_admin_role_is_allowed_and_writes(self) -> None:
         from app.main import update_sla
         from app.schemas.sla import SLAUpdateRequest
         body = SLAUpdateRequest(
             minutes_by_category={"Roads & Potholes": 720}
         )
-        officer = self._staff(role="officer")
+        admin = self._staff(role="admin")
         db = MagicMock()
         with patch.object(
             sla_service, "get_sla_map",
@@ -159,7 +159,7 @@ class TestUpdateSlaEndpoint:
         ), patch(
             "app.main.audit.record_audit"
         ) as mock_audit:
-            out = update_sla(body=body, db=db, current_user=officer)
+            out = update_sla(body=body, db=db, current_user=admin)
         assert out.minutes_by_category == {"Roads & Potholes": 720}
         # Audit log must record the change.
         mock_audit.assert_called_once()

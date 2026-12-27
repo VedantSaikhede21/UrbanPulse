@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app import queue
 from app.agents import runtime
 from app.auth import scope
-from app.auth.deps import AuthUser, get_current_user, get_optional_user
+from app.auth.deps import AuthUser, get_current_user
 from app.config import settings
 from app.db.session import SessionLocal, get_db
 from app.db.models import Citizen, Officer, Ticket
@@ -340,10 +340,7 @@ async def upload_closure_media(
     ticket = db.query(Ticket).filter(Ticket.id == ticket_uuid).first()
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    # A field officer may only attach evidence to their own queue. Department
-    # heads and above oversee the whole city.
-    if current_user.role == "officer" and ticket.assigned_officer_id != uuid.UUID(current_user.id):
-        raise HTTPException(status_code=403, detail="Ticket is not assigned to you")
+    _require_ticket_scope(db, current_user, ticket)
 
     content, ext, content_type = await read_validated_upload(file)
     storage = get_storage()
@@ -552,8 +549,7 @@ def _require_ticket_scope(db: Session, user: AuthUser, ticket: Ticket) -> None:
         if str(ticket.assigned_officer_id) != user.id:
             raise HTTPException(status_code=403, detail="This ticket is not assigned to you")
     elif user.role == "dept_head":
-        head = db.query(Officer).filter(Officer.id == user.id).first()
-        if not head or not head.department_id or head.department_id != ticket.department_id:
+        if not scope.can_view_ticket(db, user.role, user.id, ticket):
             raise HTTPException(status_code=403, detail="This ticket belongs to another department")
 
 
@@ -677,9 +673,6 @@ def review_ticket(
     notifications.notify_status_change(db, ticket)
     if approve:
         scoring.reward_verified_report(db, ticket)
-        scoring.move_ward_health(
-            db, ticket.id, ticket.latitude, ticket.longitude, ticket.severity, restore=True
-        )
     cache.invalidate_analytics_sync()
     audit.record_audit(
         db,
@@ -688,6 +681,39 @@ def review_ticket(
         target_table="tickets",
         record_id=ticket_id,
         details={"decision": body.decision, "note": note},
+    )
+    return tickets.serialize_ticket(ticket)
+
+
+class SpamRequest(BaseModel):
+    is_spam: bool
+
+
+@app.post("/api/tickets/{ticket_id}/spam", response_model=TicketOut)
+def mark_spam(
+    ticket_id: str,
+    body: SpamRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    """A supervisor confirms or clears the spam flag the triage may have set."""
+    if current_user.role not in ("dept_head", "admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Department head access required")
+    ticket = _ticket_or_404(db, ticket_id)
+    _require_ticket_scope(db, current_user, ticket)
+    ticket.is_spam = body.is_spam
+    db.commit()
+    db.refresh(ticket)
+    if body.is_spam:
+        scoring.penalise_spam_report(db, ticket)
+    cache.invalidate_analytics_sync()
+    audit.record_audit(
+        db,
+        user_id=current_user.id,
+        action="ticket.spam",
+        target_table="tickets",
+        record_id=ticket_id,
+        details={"is_spam": body.is_spam},
     )
     return tickets.serialize_ticket(ticket)
 
@@ -933,16 +959,13 @@ def update_sla(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Staff-only. Updates the per-category SLA map.
+    """Admins only. Updates the per-category SLA map.
 
-    Reuses the same `STAFF_ROLES` guard as the other privileged
-    endpoints (Phase 0 commitment: server-side RBAC is the only
-    access control — frontend hidden-nav is a UX hint, not a
-    gate). The audit log entry records the before/after so the
+    The audit log entry records the before/after so the
     change is reviewable.
     """
-    if current_user.role not in STAFF_ROLES:
-        raise HTTPException(status_code=403, detail="Staff access required")
+    if current_user.role not in MANAGER_ROLES:
+        raise HTTPException(status_code=403, detail="Admin or super_admin role required")
     previous_map = sla_service.get_sla_map(db)
     # New times apply to reports filed or re-sorted from now on. Open tickets
     # keep the deadline the resident was already shown.

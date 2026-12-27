@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.config import settings
+from app.services.storage import get_storage
 from roles import ACTORS, INSIDE, JWT_SECRET, World
 
 pytestmark = pytest.mark.skipif(
@@ -70,6 +71,10 @@ def _request_row(w):
     return f"/api/staff-requests/{row}"
 
 
+def _repair_photo():
+    return get_storage().save_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20, ".png", "image/png", prefix="closures")
+
+
 def _bad_file():
     return {"file": ("x.exe", b"MZ", "application/x-msdownload")}
 
@@ -82,9 +87,7 @@ MATRIX = {
     "ticket get": ("get", lambda w: f"/api/tickets/{w.ticket}", None, VIEW_TICKET),
     "ticket trace": ("get", lambda w: f"/api/tickets/{w.ticket}/trace", None, VIEW_TICKET),
     "ticket create": ("post", lambda w: "/api/tickets", lambda w: {"json": _report(w)}, everyone(201)),
-    # An anonymous caller holding the unguessable ticket id may watch progress.
-    "ticket process stream": ("get", lambda w: f"/api/tickets/{w.ticket}/process", None,
-                              codes(200, 200, 404, 200, 200, 200, 200, 200, 200, 404)),
+    "ticket process stream": ("get", lambda w: f"/api/tickets/{w.ticket}/process", None, VIEW_TICKET),
     "ticket status": ("patch", lambda w: f"/api/tickets/{w.ticket}/status",
                       lambda w: {"json": {"status": "in_progress"}},
                       codes(401, 403, 403, 200, 403, 200, 404, 200, 200, 403)),
@@ -115,10 +118,15 @@ MATRIX = {
     # 400: the file type is refused, which means the caller got past the gate.
     "upload": ("post", lambda w: "/api/upload", lambda w: {"files": _bad_file()}, everyone(400)),
     "closure media": ("post", lambda w: f"/api/tickets/{w.ticket}/closure-media", lambda w: {"files": _bad_file()},
-                      codes(401, 403, 403, 400, 403, 400, 400, 400, 400, 403)),
+                      codes(401, 403, 403, 400, 403, 400, 403, 400, 400, 403)),
     "resolve": ("post", lambda w: f"/api/tickets/{w.ticket}/resolve",
-                lambda w: {"json": {"closure_media_url": "uploads/x.jpg"}},
-                codes(401, 403, 403, 200, 200, 200, 200, 200, 200, 403)),
+                lambda w: {"json": {"closure_media_url": _repair_photo()}},
+                codes(401, 403, 403, 200, 403, 200, 403, 200, 200, 403)),
+    "review": ("post", lambda w: f"/api/tickets/{w.ticket}/review", lambda w: {"json": {"decision": "approve"}},
+               # 409: allowed, but this ticket is not waiting for review.
+               codes(401, 403, 403, 403, 403, 409, 403, 409, 409, 403)),
+    "spam": ("post", lambda w: f"/api/tickets/{w.ticket}/spam", lambda w: {"json": {"is_spam": True}},
+             codes(401, 403, 403, 403, 403, 200, 403, 200, 200, 403)),
     "notifications": ("get", lambda w: "/api/notifications", None, everyone(200)),
     "notification read": ("patch", lambda w: f"/api/notifications/{uuid.uuid4()}/read", None,
                           codes(401, 404, 404, 403, 403, 403, 403, 403, 403, 404)),
@@ -132,20 +140,6 @@ MATRIX = {
     "city pulse": ("get", lambda w: "/api/analytics/city-pulse", None, everyone(200, anon=200)),
 }
 
-# Endpoints owned by other areas that still let these callers in. The matrix
-# leaves these cells out; test_known_gaps states what they should answer.
-GAPS = [
-    ("ticket process stream", "head2"),
-    ("closure media", "head2"),
-    ("resolve", "officer2"),
-    ("resolve", "head2"),
-    ("sla put", "officer"),
-    ("sla put", "officer2"),
-    ("sla put", "head"),
-    ("sla put", "head2"),
-]
-
-
 def _call(client, world, name, actor):
     method, path, kwargs, _ = MATRIX[name]
     url = path(world)
@@ -153,19 +147,13 @@ def _call(client, world, name, actor):
     return getattr(client, method)(url, headers=world.headers(actor), **extra)
 
 
-CELLS = [(name, actor) for name in MATRIX for actor in ACTORS if (name, actor) not in GAPS]
+CELLS = [(name, actor) for name in MATRIX for actor in ACTORS]
 
 
 @pytest.mark.parametrize("name,actor", CELLS)
 def test_matrix(client, world, name, actor):
     res = _call(client, world, name, actor)
     assert res.status_code == MATRIX[name][3][actor], res.text[:300]
-
-
-@pytest.mark.xfail(reason="endpoint belongs to another area; needs app.auth.scope")
-@pytest.mark.parametrize("name,actor", GAPS)
-def test_known_gaps(client, world, name, actor):
-    assert _call(client, world, name, actor).status_code in (403, 404)
 
 
 @pytest.mark.parametrize("actor,expected_department", [("head", "Roads"), ("head2", "Water")])

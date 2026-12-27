@@ -180,7 +180,7 @@ def db_session_officer():
 
     engine = create_engine(os.environ["DATABASE_URL"])
     officer_id, ticket_id = str(uuid.uuid4()), str(uuid.uuid4())
-    provision_officer(engine, officer_id, role="dept_head")
+    provision_officer(engine, officer_id, role="admin")
     with engine.begin() as conn:
         conn.execute(text(
             "INSERT INTO tickets (id, latitude, longitude, category, severity, status, priority_score, location_source) "
