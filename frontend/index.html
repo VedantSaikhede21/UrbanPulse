@@ -8,7 +8,14 @@
     <meta name="description" content="UrbanPulse AI is a multi-agent civic infrastructure platform that classifies, prioritizes, deduplicates, and assigns civic issues to the right department automatically." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Anek+Latin:wght@400..700&family=Gloock&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      /* The home page opens on a pale sky, so its splash screen is pale too. */
+      html.is-home #app-splash { background: #E3ECDC !important; }
+      html.is-home #app-splash > svg, html.is-home #app-splash > p { display: none; }
+      html.is-home .up-splash-dot { background: #FF3D94 !important; }
+    </style>
+    <script>if (location.pathname === '/') document.documentElement.classList.add('is-home');</script>
   </head>
   <body class="bg-background text-foreground antialiased selection:bg-brand-lime selection:text-background min-h-screen">
     <div id="root">

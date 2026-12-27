@@ -44,7 +44,6 @@ export { ErrorBoundary } from './ErrorBoundary';
 export { FileUpload } from './FileUpload';
 export type { FileUploadProps } from './FileUpload';
 
-export { HeroSection } from './HeroSection';
 
 export { KeyboardShortcutsHelp } from './KeyboardShortcutsHelp';
 

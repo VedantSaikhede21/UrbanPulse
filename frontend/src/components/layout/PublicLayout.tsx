@@ -25,6 +25,8 @@ const NAV = [
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const { pathname } = useLocation();
   const hideNav = pathname.startsWith('/auth/');
+  // The home page opens with a full-screen story that carries its own menu.
+  const isHome = pathname === '/';
   // A signed-in visitor gets a way back to their own pages, not a login link.
   const { user } = useAuth();
   const nav = user ? NAV.filter(n => n.to !== '/auth/citizen-login') : NAV;
@@ -37,6 +39,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
     <div className="min-h-screen bg-background text-foreground font-sans flex flex-col">
       {/* Skip link: rendered here for public pages. App.tsx owns the skip link
           for the authenticated shell, so only one exists per route. */}
+      {!isHome && (
+      <>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-brand-lime focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-background"
@@ -93,6 +97,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
           </nav>
         </div>
       </header>
+      </>
+      )}
 
       <main id="main-content" className="flex-1">
         {children}
