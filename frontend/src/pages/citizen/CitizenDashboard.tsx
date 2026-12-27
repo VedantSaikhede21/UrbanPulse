@@ -1,13 +1,16 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { MapContainer, TileLayer, Marker } from 'react-leaflet';
-import { divIcon } from 'leaflet';
+import { divIcon, latLng, latLngBounds } from 'leaflet';
 import {
   FileText, CheckCircle2, Plus, MapPin, Calendar, AlertCircle, TrendingUp, RotateCcw, Activity,
-  Bell, ClipboardList, Lightbulb, ArrowRight,
+  Bell, ClipboardList, Lightbulb, ArrowRight, Search,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { StatusBadge } from '../../components/ui/StatusBadge';
+import { useAutoRefresh } from '../../hooks/useAutoRefresh';
+import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { MetricCard } from '../../components/ui/Card';
 import { CircularProgress } from '../../components/ui/ProgressBar';
 import { SkeletonCard } from '../../components/ui/Skeleton';
@@ -16,9 +19,10 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
-import type { Ticket, Ward } from '../../lib/types';
+import type { Ticket } from '../../lib/types';
 import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapTiles';
-import { statusBadgeValue, isOpenStatus, isResolvedStatus } from '../../lib/ticketStatus';
+import { statusDescription, statusLabel, isOpenStatus, isResolvedStatus } from '../../lib/ticketStatus';
+import { CITY_CENTER } from '../../lib/city';
 
 
 /**
@@ -57,20 +61,6 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-// Plain-language "what happens next" copy so a first-time citizen can read a
-// ticket card without knowing the internal status vocabulary.
-function nextStepHint(status: string): string {
-  switch (status) {
-    case 'reported':  return 'AI is classifying this and routing it to a department.';
-    case 'assigned':  return 'A field officer has been assigned and will start shortly.';
-    case 'in_progress': return 'A field officer is working on it now.';
-    case 'needs_review': return 'This one needs a human decision before it can be assigned.';
-    case 'resolved':  return 'Mark this as fixed once you have checked the spot.';
-    case 'verified':  return 'Closed. Thanks for confirming the fix.';
-    default:          return 'Waiting for the next update.';
-  }
-}
-
 // 4-stage progress timeline shown on every report card.
 // A stage is "reached" once the ticket's status is at or past it.
 const STATUS_STAGES: { key: string; label: string }[] = [
@@ -82,6 +72,8 @@ const STATUS_STAGES: { key: string; label: string }[] = [
 
 function stageIndex(status: string): number {
   if (status === 'verified') return STATUS_STAGES.length; // past resolved
+  // The work was done; a person still has to confirm it.
+  if (status === 'needs_review') return 3;
   const i = STATUS_STAGES.findIndex(s => s.key === status);
   return i === -1 ? 0 : i;
 }
@@ -94,10 +86,98 @@ const CITIZEN_PIN = divIcon({
   iconAnchor: [9, 9],
 });
 
-function uhsTone(score: number): { accent: 'success' | 'warning' | 'danger'; stroke: string; label: string } {
-  if (score >= 80) return { accent: 'success', stroke: 'text-status-resolved', label: 'Healthy' };
-  if (score >= 60) return { accent: 'warning', stroke: 'text-status-progress', label: 'Watch' };
-  return { accent: 'danger', stroke: 'text-status-escalated', label: 'Critical' };
+/** A report from the public feed, as returned by /api/tickets/near. */
+interface NearbyReport {
+  id: string;
+  category: string;
+  status: string;
+  latitude: number;
+  longitude: number;
+  created_at?: string | null;
+}
+
+const NEARBY_RADIUS_M = 1500;
+
+/** Other people's reports around the resident's latest one, or a chosen spot. */
+function NearbyReports({ latest, ownIds }: { latest: [number, number] | null; ownIds: Set<string> }) {
+  const [here, setHere] = useState<[number, number] | null>(null);
+  const [reports, setReports] = useState<NearbyReport[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [locationNote, setLocationNote] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const lat = here?.[0] ?? latest?.[0] ?? CITY_CENTER.lat;
+  const lng = here?.[1] ?? latest?.[1] ?? CITY_CENTER.lng;
+  const around = here ? 'your current location' : latest ? 'your latest report' : 'the city centre';
+
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    apiFetch(`/api/tickets/near?latitude=${lat}&longitude=${lng}&radius_meters=${NEARBY_RADIUS_M}`)
+      .then(res => {
+        if (!res.ok) throw new Error('nearby');
+        return res.json();
+      })
+      .then((data: NearbyReport[]) => { if (!cancelled) setReports(data); })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [lat, lng, attempt]);
+
+  const locate = () => {
+    setLocationNote('Finding you…');
+    if (!navigator.geolocation) {
+      setLocationNote('This browser cannot share a location.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      pos => { setHere([pos.coords.latitude, pos.coords.longitude]); setLocationNote(''); },
+      () => setLocationNote('Location was not shared.'),
+      { timeout: 10000 }
+    );
+  };
+
+  const others = (reports ?? [])
+    .filter(r => !ownIds.has(r.id) && isOpenStatus(r.status))
+    .map(r => ({ ...r, distance: latLng(lat, lng).distanceTo([r.latitude, r.longitude]) }))
+    .sort((a, b) => a.distance - b.distance);
+
+  return (
+    <section aria-label="Open reports nearby" className="bg-panel-card border border-panel-border rounded-lg p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-serif italic font-bold">Open reports nearby</h2>
+        <button type="button" onClick={locate} className="text-xs text-brand-lime underline">Use my location</button>
+      </div>
+      <p className="text-caption text-text-tertiary" role="status">
+        Within 1.5 km of {around}. {locationNote}
+      </p>
+      {failed ? (
+        <p className="text-sm text-text-secondary">
+          Could not load nearby reports.{' '}
+          <button type="button" onClick={() => setAttempt(n => n + 1)} className="text-brand-lime underline">Try again</button>
+        </p>
+      ) : reports === null ? (
+        <p className="text-sm text-text-tertiary">Loading…</p>
+      ) : others.length === 0 ? (
+        <p className="text-sm text-text-secondary">No other open reports here.</p>
+      ) : (
+        <>
+          <ul className="divide-y divide-panel-border">
+            {others.slice(0, 5).map(r => (
+              <li key={r.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span className="truncate">{r.category}</span>
+                <span className="shrink-0 text-caption text-text-tertiary">
+                  {statusLabel(r.status)} · {Math.round(r.distance / 10) * 10} m away
+                  {r.created_at ? ` · ${timeAgo(r.created_at)}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Link to="/public-map" className="text-xs text-brand-lime underline">
+            See all {others.length} on the city map
+          </Link>
+        </>
+      )}
+    </section>
+  );
 }
 
 const QUICK_ACTIONS = [
@@ -127,37 +207,39 @@ const QUICK_ACTIONS = [
 const ONBOARDING_STEPS = [
   { icon: ClipboardList, title: 'Describe the problem', detail: 'Pick a category, write a line or two, attach a photo.' },
   { icon: MapPin, title: 'Pin the exact spot', detail: 'Drop a marker or let the app use your phone GPS.' },
-  { icon: Lightbulb, title: 'Let AI triage it', detail: 'Department, priority and SLA are set automatically.' },
+  { icon: Lightbulb, title: 'Let AI triage it', detail: 'A department, priority and target time are set automatically.' },
 ];
 
 export const CitizenDashboard: React.FC = () => {
   useDocumentTitle('Dashboard');
   const { user } = useAuth();
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [wards, setWards] = useState<Ward[]>([]);
+  const [wards, setWards] = useState<WardHealthRow[]>([]);
+  const [search, setSearch] = useState('');
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReportFilter>('all');
   const [showAll, setShowAll] = useState(false);
 
-  const loadTickets = () => {
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      apiFetch('/api/tickets'),
-      apiFetch('/api/analytics/wards'),
-    ])
-      .then(async ([ticketRes, wardRes]) => {
-        if (!ticketRes.ok) throw new Error(`Failed to load tickets (${ticketRes.status})`);
-        if (!wardRes.ok) throw new Error(`Failed to load wards (${wardRes.status})`);
-        return Promise.all([ticketRes.json(), wardRes.json()]);
+  // `quiet` refreshes leave what is on screen alone if they fail.
+  const loadTickets = (quiet = false) => {
+    if (!quiet) {
+      setLoading(true);
+      setError(null);
+    }
+    apiFetch('/api/tickets')
+      .then(res => {
+        if (!res.ok) throw new Error(`Failed to load tickets (${res.status})`);
+        return res.json();
       })
-      .then(([ticketData, wardData]) => {
+      .then(ticketData => {
         setTickets(ticketData);
-        setWards(wardData);
+        setError(null);
         setLoading(false);
       })
       .catch(err => {
+        if (quiet) return;
         // Never show a raw status code or network string to a citizen.
         setError(
           err instanceof Error && /401|403/.test(err.message)
@@ -166,40 +248,34 @@ export const CitizenDashboard: React.FC = () => {
         );
         setLoading(false);
       });
+    // The score tile is extra: the reports show even if this fails.
+    apiFetch('/api/analytics/wards')
+      .then(res => (res.ok ? res.json() : []))
+      .then(setWards)
+      .catch(() => {});
   };
 
   useEffect(() => {
     loadTickets();
   }, []);
 
+  useAutoRefresh(() => loadTickets(!error), 30000);
+
   const totalReports = tickets.length;
   const openReports = tickets.filter(t => isOpenStatus(t.status)).length;
   const resolvedReports = tickets.filter(t => isResolvedStatus(t.status)).length;
 
-  const visibleTickets = useMemo(() => {
-    const base = filter === 'open'
-      ? tickets.filter(t => isOpenStatus(t.status))
-      : filter === 'resolved'
-        ? tickets.filter(t => isResolvedStatus(t.status))
-        : tickets;
-    return showAll ? base : base.slice(0, REPORT_PAGE_SIZE);
-  }, [tickets, filter, showAll]);
+  const matching = useMemo(() => {
+    const words = search.trim().toLowerCase();
+    return tickets.filter(t =>
+      (filter === 'all' || (filter === 'open' ? isOpenStatus(t.status) : isResolvedStatus(t.status)))
+      && (!words || `${t.category} ${t.description ?? ''} ${statusLabel(t.status)} ${t.id}`.toLowerCase().includes(words))
+    );
+  }, [tickets, filter, search]);
+  const filterTotal = matching.length;
+  const visibleTickets = showAll ? matching : matching.slice(0, REPORT_PAGE_SIZE);
 
-  /** How many the current filter matches, before the page cap. */
-  const filterTotal = useMemo(() => {
-    if (filter === 'open') return tickets.filter(t => isOpenStatus(t.status)).length;
-    if (filter === 'resolved') return tickets.filter(t => isResolvedStatus(t.status)).length;
-    return tickets.length;
-  }, [tickets, filter]);
-
-  // City average UHS for the gauge tile. Per-ward selection would need a
-  // spatial join on the citizen's coords, which the backend doesn't expose
-  // for the dashboard — show the aggregate as a simple, honest signal.
-  const cityUhs = useMemo(() => {
-    if (wards.length === 0) return null;
-    const sum = wards.reduce((acc, w) => acc + (w.uhs_score ?? 0), 0);
-    return sum / wards.length;
-  }, [wards]);
+  const cityUhs = useMemo(() => avgUhs(wards), [wards]);
 
   // Map center: mean of recent ticket coords, or null if nothing to plot.
   const mapCenter = useMemo<[number, number] | null>(() => {
@@ -210,10 +286,11 @@ export const CitizenDashboard: React.FC = () => {
     return [lat, lon];
   }, [tickets]);
 
-  const pinnedCount = useMemo(
-    () => tickets.filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude)).length,
+  const pins = useMemo(
+    () => tickets.filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude)),
     [tickets]
   );
+  const pinnedCount = pins.length;
 
   const firstName = (user?.email || user?.phone || '').split(/[@._-]/)[0];
   const displayName = firstName && firstName.length > 1
@@ -247,7 +324,7 @@ export const CitizenDashboard: React.FC = () => {
           <p className="text-sm text-gray-400 max-w-xs mb-5 leading-relaxed">{error}</p>
           <button
             type="button"
-            onClick={loadTickets}
+            onClick={() => loadTickets()}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-lime-hover transition-all duration-200 disabled:opacity-50"
           >
@@ -416,61 +493,62 @@ export const CitizenDashboard: React.FC = () => {
       )}
 
       {/* UHS gauge + Mini-map row */}
-      {(!loading && (cityUhs !== null || mapCenter !== null)) && (
+      {(!loading && (wards.length > 0 || mapCenter !== null)) && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {cityUhs !== null && (
+          {wards.length > 0 && (
             <div className="bg-panel-card border border-panel-border rounded-lg p-5 flex items-center gap-5">
-              <CircularProgress
-                value={cityUhs}
-                size={84}
-                strokeWidth={6}
-                showLabel={false}
-                accent={uhsTone(cityUhs).accent}
-                className={uhsTone(cityUhs).stroke}
-              />
+              {cityUhs !== null && (
+                <CircularProgress
+                  value={cityUhs}
+                  size={84}
+                  strokeWidth={6}
+                  showLabel={false}
+                  accent={cityUhs >= 80 ? 'success' : cityUhs >= 50 ? 'warning' : 'danger'}
+                  className={uhsBand(cityUhs).text}
+                />
+              )}
               <div className="min-w-0">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-text-tertiary block">
-                  City UHS
-                </span>
-                <span className="text-2xl font-serif italic font-bold block">
-                  {cityUhs.toFixed(1)}
-                </span>
-                <span className={`text-[11px] font-mono ${uhsTone(cityUhs).stroke}`}>
-                  {uhsTone(cityUhs).label} · {wards.length} ward{wards.length === 1 ? '' : 's'}
-                </span>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-text-tertiary block">City health score</span>
+                {cityUhs !== null && <span className="text-2xl font-serif italic font-bold block">{cityUhs.toFixed(1)}</span>}
+                <span className={`text-[11px] font-mono ${uhsBand(cityUhs).text}`}>{uhsBand(cityUhs).label}</span>
+                <Link to="/citizen/ward-health" className="mt-1 block text-[11px] text-brand-lime underline">
+                  How it is worked out
+                </Link>
               </div>
             </div>
           )}
 
           {mapCenter && (
-            <div className={`bg-panel-card border border-panel-border rounded-lg overflow-hidden ${cityUhs !== null ? 'md:col-span-2' : 'md:col-span-3'}`}>
+            <div className={`bg-panel-card border border-panel-border rounded-lg overflow-hidden ${wards.length > 0 ? 'md:col-span-2' : 'md:col-span-3'}`}>
               <div className="flex items-center gap-2 px-4 py-2.5 border-b border-panel-border bg-panel-bg">
                 <Activity size={14} className="text-brand-lime" />
                 <span className="text-[10px] font-mono uppercase tracking-widest text-gray-400">Your reports</span>
                 <span className="text-[10px] font-mono text-text-quaternary ml-auto">
-                  {pinnedCount} pin{pinnedCount === 1 ? '' : 's'}
+                  {pinnedCount} pin{pinnedCount === 1 ? '' : 's'} · select one to open it
                 </span>
               </div>
-              <div aria-hidden="true" className="h-44">
+              <div role="group" aria-label="Map of your reports" className="h-44">
                 <MapContainer
-                  center={mapCenter}
-                  zoom={13}
+                  key={pinnedCount}
+                  bounds={latLngBounds(pins.map(t => [t.latitude, t.longitude])).pad(0.2)}
+                  boundsOptions={{ maxZoom: 14 }}
                   className={`w-full h-full ${mapTileClassName}`}
-                  zoomControl={false}
                   scrollWheelZoom={false}
-                  dragging={false}
-                  attributionControl={false}
-                  keyboard={false}
                 >
-                  <TileLayer
-                    attribution={mapTileAttribution}
-                    url={mapTileUrl}
-                  />
-                  {tickets
-                    .filter(t => Number.isFinite(t.latitude) && Number.isFinite(t.longitude))
-                    .map(t => (
-                      <Marker key={t.id} position={[t.latitude, t.longitude]} icon={CITIZEN_PIN} />
-                    ))}
+                  <TileLayer attribution={mapTileAttribution} url={mapTileUrl} />
+                  {pins.map(t => (
+                    <Marker
+                      key={t.id}
+                      position={[t.latitude, t.longitude]}
+                      icon={CITIZEN_PIN}
+                      title={`${t.category}, ${statusLabel(t.status)}`}
+                      alt={`${t.category}, ${statusLabel(t.status)}`}
+                      eventHandlers={{
+                        click: () => navigate(`/citizen/report/${t.id}`),
+                        keypress: e => { if (e.originalEvent.key === 'Enter') navigate(`/citizen/report/${t.id}`); },
+                      }}
+                    />
+                  ))}
                 </MapContainer>
               </div>
             </div>
@@ -489,6 +567,20 @@ export const CitizenDashboard: React.FC = () => {
               </span>
             )}
           </h2>
+
+          {!loading && totalReports > 0 && (
+            <label className="relative ml-auto">
+              <span className="sr-only">Search your reports</span>
+              <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+              <input
+                type="search"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search your reports"
+                className="h-11 w-60 rounded-lg border border-panel-border bg-surface-elevated pl-9 pr-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime"
+              />
+            </label>
+          )}
 
           {!loading && totalReports > 0 && (
             <div role="group" aria-label="Filter reports" className="flex gap-1 rounded-lg bg-surface-elevated p-1">
@@ -525,6 +617,15 @@ export const CitizenDashboard: React.FC = () => {
               Your reports will appear here once you file your first one.
             </p>
           </div>
+        ) : visibleTickets.length === 0 && search.trim() ? (
+          <div className="bg-panel-card border border-panel-border rounded-lg">
+            <EmptyState
+              icon={Search}
+              title="No matching reports"
+              message={`Nothing in this list matches “${search.trim()}”.`}
+              action={{ label: 'Clear search', onClick: () => setSearch(''), variant: 'secondary' as const }}
+            />
+          </div>
         ) : visibleTickets.length === 0 ? (
           <div className="bg-panel-card border border-panel-border rounded-lg">
             <EmptyState
@@ -533,7 +634,7 @@ export const CitizenDashboard: React.FC = () => {
               message={
                 filter === 'open'
                   ? 'Every report you filed has been resolved. We will notify you the moment a new one needs attention.'
-                  : 'Resolved and verified reports will appear here once a field officer closes them.'
+                  : 'Reports appear here once they have been marked fixed.'
               }
               action={
                 filter === 'open'
@@ -562,7 +663,7 @@ export const CitizenDashboard: React.FC = () => {
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         <Badge type="priority" value={priorityBadgeValue(ticket.priority_score)} />
-                        <Badge type="status" value={statusBadgeValue(ticket.status)} />
+                        <StatusBadge ticket={ticket} />
                       </div>
                     </div>
 
@@ -573,7 +674,7 @@ export const CitizenDashboard: React.FC = () => {
                     {/* Plain-language status line — no status vocabulary required */}
                     <p className="text-caption text-text-secondary flex items-start gap-1.5">
                       <ArrowRight size={12} className="shrink-0 mt-0.5 text-brand-lime" aria-hidden="true" />
-                      <span>{nextStepHint(ticket.status)}</span>
+                      <span>{statusDescription(ticket.status)}</span>
                     </p>
 
                     {(() => {
@@ -623,10 +724,12 @@ export const CitizenDashboard: React.FC = () => {
                       <span className="truncate">{ticket.latitude.toFixed(4)}, {ticket.longitude.toFixed(4)}</span>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
-                      <SlaCountdown
-                        expectedResolutionAt={ticket.expected_resolution_at}
-                        status={ticket.status}
-                      />
+                      {!isResolvedStatus(ticket.status) && (
+                        <SlaCountdown
+                          expectedResolutionAt={ticket.expected_resolution_at}
+                          status={ticket.status}
+                        />
+                      )}
                       <div className="flex items-center gap-1.5">
                         <Calendar size={12} />
                         <span>{ticket.created_at ? timeAgo(ticket.created_at) : 'Today'}</span>
@@ -662,6 +765,12 @@ export const CitizenDashboard: React.FC = () => {
         <Plus size={24} />
       </Link>
 
+      {!loading && (
+        <NearbyReports
+          latest={pins[0] ? [pins[0].latitude, pins[0].longitude] : null}
+          ownIds={new Set(tickets.map(t => t.id))}
+        />
+      )}
     </div>
   );
 };
