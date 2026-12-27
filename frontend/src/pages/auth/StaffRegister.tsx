@@ -9,11 +9,8 @@ import { AuthAlert, AuthLayout, AuthLink, AuthSuccess, PasswordField, TextField 
 import { Loading, ProfileError } from '../../components/layout/RoleGuard';
 import { ResendConfirmation } from './parts';
 
-const FIELD = 'focus-ring w-full bg-surface-raised border border-border-default rounded-lg px-4 py-2.5 text-body text-text-primary';
-const LABEL = 'block text-label uppercase tracking-wider text-text-secondary mb-2';
-
 export default function StaffRegister() {
-  useDocumentTitle('Staff Registration');
+  useDocumentTitle('Ask for staff access');
   const navigate = useNavigate();
   const { user, me, loading: authLoading, profileError, refreshProfile } = useAuth();
   const [name, setName] = useState<string | null>(null);
@@ -72,21 +69,20 @@ export default function StaffRegister() {
   return (
     <AuthLayout
       variant="staff"
-      eyebrow="Staff Operations"
       title={checkEmail ? 'Check your email' : user ? 'Ask for staff access' : 'Create your staff account'}
       subtitle={
         checkEmail
           ? 'One more step before your request is sent.'
-          : 'An administrator reviews every request before you can work on tickets.'
+          : 'An administrator reviews every request before you can work on reports.'
       }
       footer={
         user ? (
           <AuthLink to="/citizen">Back to my reports</AuthLink>
         ) : (
           <>
-            Already have an account? <AuthLink to="/auth/staff-login">Staff Login</AuthLink>
-            <span className="mx-2 text-text-quaternary" aria-hidden="true">·</span>
-            <AuthLink to="/auth/citizen-login">Citizen Portal</AuthLink>
+            Already have an account? <AuthLink to="/auth/staff-login">Staff sign-in</AuthLink>
+            <br />
+            <AuthLink to="/auth/citizen-login">Resident sign-in</AuthLink>
           </>
         )
       }
@@ -95,7 +91,7 @@ export default function StaffRegister() {
         <>
           <AuthSuccess title="Confirm your email">
             <p>
-              We sent a link to <strong className="text-text-primary">{email.trim()}</strong>. Open it and sign in;
+              We sent a link to <strong className="text-ink">{email.trim()}</strong>. Open it and sign in;
               your request is sent for approval at that first sign-in.
             </p>
             <p className="mt-2">
@@ -107,7 +103,7 @@ export default function StaffRegister() {
         </>
       ) : (
         <form onSubmit={handleSubmit}>
-          {user && <p className="mb-4 text-body-sm text-text-secondary">Signed in as {user.email}.</p>}
+          {user && <p className="mb-4 text-base text-muted">Signed in as {user.email}.</p>}
           <TextField id="reg-name" label="Full name" value={fullName} onChange={setName} autoComplete="name" required />
           {!user && (
             <>
@@ -133,14 +129,14 @@ export default function StaffRegister() {
               />
             </>
           )}
-          <div className="mb-4">
-            <label htmlFor="reg-department" className={LABEL}>Department</label>
-            <select id="reg-department" value={department} onChange={e => setDepartment(e.target.value)} className={`${FIELD} min-h-[44px]`}>
+          <div className="mb-5">
+            <label htmlFor="reg-department" className="field-label">Department</label>
+            <select id="reg-department" value={department} onChange={e => setDepartment(e.target.value)} className="field">
               {DEPARTMENTS.map(d => <option key={d} value={d}>{d}</option>)}
             </select>
           </div>
-          <div className="mb-4">
-            <label htmlFor="reg-reason" className={LABEL}>Your job (optional)</label>
+          <div className="mb-5">
+            <label htmlFor="reg-reason" className="field-label">Your job (optional)</label>
             <textarea
               id="reg-reason"
               value={reason}
@@ -148,7 +144,7 @@ export default function StaffRegister() {
               maxLength={1000}
               rows={2}
               placeholder="For example: field officer, ward 4"
-              className={FIELD}
+              className="field"
             />
           </div>
 
@@ -158,7 +154,7 @@ export default function StaffRegister() {
             </div>
           )}
 
-          <Button type="submit" fullWidth size="lg" variant="primary" loading={loading}>
+          <Button type="submit" fullWidth variant="primary" loading={loading}>
             {user ? 'Send request' : 'Create account and request access'}
           </Button>
         </form>
