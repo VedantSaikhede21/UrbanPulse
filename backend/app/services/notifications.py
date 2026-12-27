@@ -27,7 +27,7 @@ from typing import Optional, Union
 import structlog
 from sqlalchemy.orm import Session
 
-from app.db.models import Department, Notification, Ticket
+from app.db.models import Department, Notification, Ticket, UserPreference
 from app.services.routing import DEFAULT_ROUTING, get_routing_map
 
 logger = structlog.get_logger(__name__)
@@ -75,6 +75,19 @@ def _type_for_status(status: str) -> str:
     return "info"
 
 
+def _wants(db: Session, citizen_id: Optional[_uuid.UUID], type_: str) -> bool:
+    """Whether the resident left this kind of notification switched on."""
+    try:
+        prefs = db.get(UserPreference, citizen_id)
+    except Exception as e:
+        db.rollback()
+        logger.warning("notification_preference_read_failed", error=str(e))
+        return True
+    if prefs is None:
+        return True
+    return prefs.notify_escalation if type_ == "alert" else prefs.notify_status
+
+
 def _serialize(n: Notification) -> dict:
     return {
         "id": str(n.id),
@@ -96,14 +109,16 @@ def record_notification(
     type_: str = "status",
     title: str = "Ticket update",
     message: str = "",
-) -> Notification:
-    """Insert a new notification. Best-effort: failure is logged.
+) -> Optional[Notification]:
+    """Insert a new notification unless the resident switched that kind off.
 
     Used by follow-up slices that wire the status-change handlers.
     Defining it now lets the test surface and the read endpoint
     ship together, so a later write-side commit lands in one
     bounded step.
     """
+    if not _wants(db, _coerce_citizen_id(citizen_id), type_):
+        return None
     try:
         n = Notification(
             id=_uuid.uuid4(),
@@ -187,6 +202,8 @@ def backfill_for_citizen(
         status = t.status if isinstance(t.status, str) else str(t.status or "reported")
         message = STATUS_MESSAGES.get(status, f"Status updated to {status}.")
         message = message.format(dept=dept)
+        if not _wants(db, cid, _type_for_status(status)):
+            continue
         try:
             db.add(
                 Notification(

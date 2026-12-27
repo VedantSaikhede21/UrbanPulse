@@ -29,6 +29,7 @@ from app.routers.access import router as access_router
 from app.routers.analytics import router as analytics_router
 from app.routers.geocode import router as geocode_router
 from app.routers.agents import router as agents_router
+from app.routers.preferences import router as preferences_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
 from app.services import (
@@ -83,6 +84,7 @@ app.include_router(access_router)
 app.include_router(analytics_router)
 app.include_router(geocode_router)
 app.include_router(agents_router)
+app.include_router(preferences_router)
 app.include_router(whatsapp_router)
 
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
