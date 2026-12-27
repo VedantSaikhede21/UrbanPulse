@@ -184,17 +184,13 @@ class TestGraphOutput:
         out = self._run(base_state)
         assert out["priority_score"] in {1, 2, 3}
 
-    def test_status_advances_past_reported(
+    def test_status_stays_reported_without_an_officer(
         self, base_state, mock_gemini, mock_db
     ) -> None:
+        # The mocked database has no officer, so nobody has it yet.
         out = self._run(base_state)
-        # The graph's last non-analytics node sets status to
-        # "assigned" via the routing agent. The analytics
-        # node does not change status. Anything that keeps
-        # the status at "reported" after a full pass is a
-        # regression in the routing agent.
-        assert out["status"] != "reported"
-        assert out["status"] in {"assigned", "in_progress"}
+        assert out["status"] == "reported"
+        assert out["assigned_department"] == "Roads"
 
     def test_trace_logs_contain_every_node(
         self, base_state, mock_gemini, mock_db
@@ -336,7 +332,7 @@ class TestFallbacks:
         assert final["category"] is not None
         assert final["severity"] in {"low", "medium", "high"}
         assert final["priority_score"] in {1, 2, 3}
-        assert final["status"] != "reported"
+        assert final["status"] == "reported"  # no officer in the mocked database
 
 
 # ── graph entry-point sanity ──────────────────────────────

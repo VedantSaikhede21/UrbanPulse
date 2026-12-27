@@ -27,7 +27,8 @@ from typing import Optional, Union
 import structlog
 from sqlalchemy.orm import Session
 
-from app.db.models import Notification, Ticket
+from app.db.models import Department, Notification, Ticket
+from app.services.routing import DEFAULT_ROUTING, get_routing_map
 
 logger = structlog.get_logger(__name__)
 
@@ -53,9 +54,17 @@ def _coerce_citizen_id(citizen_id: Union[str, _uuid.UUID, None]) -> Optional[_uu
     return _uuid.UUID(str(citizen_id))
 
 
-def _dept_for_category(category: Optional[str]) -> str:
-    from app.agents.graph import CATEGORY_TO_DEPT
-    return CATEGORY_TO_DEPT.get(category or "", "the relevant")
+def _dept_for_ticket(db: Session, ticket: Ticket) -> str:
+    """The ticket's own department, else the one its category routes to."""
+    try:
+        if ticket.department_id:
+            row = db.query(Department).filter(Department.id == ticket.department_id).first()
+            if row:
+                return row.name
+        return get_routing_map(db).get(ticket.category or "", "relevant")
+    except Exception:
+        db.rollback()
+        return DEFAULT_ROUTING.get(ticket.category or "", "relevant")
 
 
 def _type_for_status(status: str) -> str:
@@ -124,7 +133,7 @@ def notify_status_change(db: Session, ticket: Ticket, status: Optional[str] = No
         return
     status = status or ticket.status
     message = STATUS_MESSAGES.get(status, f"Status updated to {status}.").format(
-        dept=_dept_for_category(ticket.category)
+        dept=_dept_for_ticket(db, ticket)
     )
     try:
         record_notification(
@@ -173,7 +182,7 @@ def backfill_for_citizen(
     for t in tickets:
         if t.id in existing_ticket_ids:
             continue
-        dept = _dept_for_category(t.category)
+        dept = _dept_for_ticket(db, t)
         status = t.status if isinstance(t.status, str) else str(t.status or "reported")
         message = STATUS_MESSAGES.get(status, f"Status updated to {status}.")
         message = message.format(dept=dept)

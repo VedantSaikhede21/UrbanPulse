@@ -29,7 +29,6 @@ from app.services.notifications import (
 )
 
 from app.services.pipeline import (
-    stream_triage_events,
     run_verification,
     run_triage_sync,
 )

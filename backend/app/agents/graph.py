@@ -10,7 +10,8 @@ from langgraph.graph import StateGraph, END
 from sqlalchemy import text, func
 
 from app.services.evidence import load_media
-from app.services.routing import CATEGORIES, DEFAULT_ROUTING
+from app.services.routing import CATEGORIES, get_routing_map
+from app.services.sla import compute_expected_resolution
 
 # A hung call would otherwise hold a ticket in "processing" indefinitely.
 GEMINI_TIMEOUT_MS = 30_000
@@ -292,14 +293,6 @@ def _get_db_session():
     return SessionLocal()
 
 
-CATEGORY_TO_DEPT = {
-    "Roads & Potholes": "Roads",
-    "Water Leak": "Water",
-    "Garbage & Sanitation": "Sanitation",
-    "Streetlight & Electrical": "Electrical",
-    "Signage & Hazards": "Roads",
-}
-
 SEVERITIES = ("low", "medium", "high")
 
 SEVERITY_UHS_PENALTY = {"low": 1.0, "medium": 2.0, "high": 3.5}
@@ -330,6 +323,10 @@ class TicketState(BaseModel):
     assigned_department: Optional[str] = None
     assigned_department_id: Optional[str] = None
     assigned_officer_id: Optional[str] = None
+    created_at: Optional[datetime] = None
+    # The deadline the ticket already has, and the category it was set for.
+    expected_resolution_at: Optional[datetime] = None
+    original_category: Optional[str] = None
 
     # Operational attributes
     status: str = "reported"
@@ -581,7 +578,7 @@ Return ONLY JSON: {{"score": <int>, "reason": "<string>"}}""",
 
 
 def routing_agent(state: TicketState) -> Dict[str, Any]:
-    dept_name = CATEGORY_TO_DEPT.get(state.category or "", "Roads")
+    dept_name = "Roads"
     officer_id = None
     department_id: Optional[str] = None
 
@@ -589,10 +586,7 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     try:
         from app.db.models import Department, Officer, Ticket
 
-        # Resolve dept_name (string from CATEGORY_TO_DEPT) to a Department FK.
-        # The string-to-FK bridge is the only place this mapping is hard-coded;
-        # once every category lives as its own routing rule, this lookup goes
-        # away entirely.
+        dept_name = get_routing_map(db).get(state.category or "", dept_name)
         dept_row = (
             db.query(Department)
             .filter(Department.name == dept_name, Department.is_active.is_(True))
@@ -602,7 +596,11 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
             department_id = str(dept_row.id)
             officers = (
                 db.query(Officer)
-                .filter(Officer.department_id == dept_row.id, Officer.is_active.is_(True))
+                .filter(
+                    Officer.department_id == dept_row.id,
+                    Officer.is_active.is_(True),
+                    Officer.role == "officer",
+                )
                 .all()
             )
             if officers:
@@ -625,7 +623,10 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     finally:
         db.close()
 
-    officer_note = f" Officer {officer_id[:8]}… assigned." if officer_id else ""
+    officer_note = (
+        f" Officer {officer_id[:8]}… assigned."
+        if officer_id else " No field officer is free to take it yet."
+    )
     reasoning = (
         f"Complaint routed to {dept_name} department based on '{state.category}' classification.{officer_note}"
     )
@@ -638,7 +639,7 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "assigned_department": dept_name,
         "assigned_department_id": department_id,
-        "status": "assigned",
+        "status": "assigned" if officer_id else "reported",
         "trace_logs": logs,
     }
     if officer_id:
@@ -647,17 +648,27 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
 
 
 def escalation_agent(state: TicketState) -> Dict[str, Any]:
-    sla_hours = {1: 72, 2: 24, 3: 6}.get(state.priority_score, 24)
+    """Settle the deadline. A change of category changes the promise."""
+    now = datetime.now(timezone.utc)
+    created = state.created_at or now
+    deadline = state.expected_resolution_at
+    if deadline is None or state.category != state.original_category:
+        db = _get_db_session()
+        try:
+            deadline = compute_expected_resolution(state.category or "", created, db)
+        finally:
+            db.close()
+    hours = round((deadline - created).total_seconds() / 3600, 1)
 
     logs = state.trace_logs + [{
         "agent": "Escalation Agent",
-        "action": "Starting SLA countdown timer",
+        "action": "Setting the deadline",
         "reasoning": (
-            f"Priority Level {state.priority_score}: SLA window set to {sla_hours} hours. "
-            "Escalation alert triggers if unresolved."
+            f"Due {hours:g} hours after it was reported. "
+            "It is escalated automatically if still open then."
         ),
     }]
-    return {"trace_logs": logs}
+    return {"expected_resolution_at": deadline, "trace_logs": logs}
 
 
 def verification_agent(state: TicketState) -> Dict[str, Any]:
