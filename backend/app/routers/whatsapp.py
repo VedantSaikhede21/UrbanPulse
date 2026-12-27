@@ -5,8 +5,9 @@ the AI triage pipeline, and sends confirmation replies.
 """
 
 import re
-import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request
 from fastapi.responses import Response
@@ -16,9 +17,10 @@ import structlog
 
 from app.config import settings
 from app.db.session import get_db
-from app.db.models import Citizen, Ticket, ProcessedMessage
+from app.db.models import Citizen, Ticket, ProcessedMessage, SystemSetting
 from app.services import audit, twilio_service, geocoding_service
 from app.queue import enqueue_triage
+from app.services.sla import compute_expected_resolution
 from app.limiter import limiter
 
 router = APIRouter(prefix="/api/whatsapp", tags=["whatsapp"])
@@ -49,6 +51,96 @@ def _classify_incoming_body(body: str) -> str:
     return "report"
 
 
+# ── report path helpers ───────────────────────────────────────
+
+# First match wins, so "street light on the road" is not a road problem.
+_CATEGORY_WORDS = (
+    ("Streetlight & Electrical", r"street ?light|lamp|light|electric|wire|transformer"),
+    ("Garbage & Sanitation", r"garbage|trash|waste|rubbish|dustbin|dump|litter|sewage|sewer|drain|toilet|dead (?:dog|animal)"),
+    ("Water Leak", r"water|leak|pipe"),
+    ("Signage & Hazards", r"sign|signal|manhole|hazard|fallen|tree"),
+    ("Roads & Potholes", r"pot ?hole|road|footpath|pavement|crater|divider"),
+)
+_GREETING = re.compile(r"(?:hi+|hii+|hello|hey|help|start|menu|namaste|join [\w-]+)\W*", re.IGNORECASE)
+_DRAFT_TTL = timedelta(hours=24)
+
+HELP_REPLY = (
+    "Hi, this is UrbanPulse for Navi Mumbai. To report a street problem, send a photo, "
+    "a voice note or a few words about it, then share your location pin "
+    "(tap 📎 → Location). Reply 'status' to check your latest report."
+)
+
+
+def _guess_category(text: str) -> str:
+    for category, words in _CATEGORY_WORDS:
+        if re.search(rf"\b(?:{words})", text, re.IGNORECASE):
+            return category
+    return "Uncategorized"
+
+
+async def _reply(to: str, message: str) -> Response:
+    """Send a message back. If our own sending is not possible, hand the text to
+    Twilio in the response so the resident still gets an answer."""
+    if await twilio_service.send_whatsapp_message(to, message):
+        return Response(content="", media_type="application/xml")
+    return Response(
+        content=f"<Response><Message>{escape(message)}</Message></Response>",
+        media_type="application/xml",
+    )
+
+
+# WhatsApp sends the photo, the words and the location pin as separate messages,
+# so what arrived before the location is kept until it does.
+def _draft_row(db: Session, phone: str) -> Optional[SystemSetting]:
+    return db.query(SystemSetting).filter(SystemSetting.key == f"whatsapp_draft:{phone}").first()
+
+
+def _load_draft(db: Session, phone: str) -> dict:
+    row = _draft_row(db, phone)
+    if not row:
+        return {}
+    saved_at = datetime.fromisoformat(row.value["at"])
+    return row.value if datetime.now(timezone.utc) - saved_at < _DRAFT_TTL else {}
+
+
+def _save_draft(db: Session, phone: str, draft: dict) -> None:
+    value = {**draft, "at": datetime.now(timezone.utc).isoformat()}
+    row = _draft_row(db, phone)
+    if row:
+        row.value = value
+    else:
+        db.add(SystemSetting(key=f"whatsapp_draft:{phone}", value=value))
+    db.commit()
+
+
+def _clear_draft(db: Session, phone: str) -> None:
+    row = _draft_row(db, phone)
+    if row:
+        db.delete(row)
+        db.commit()
+
+
+async def _geocode_text(text: str) -> Optional[tuple]:
+    """Find a place in a message: the whole text, else what follows "near" etc."""
+    queries = [text]
+    landmark = re.search(r".*\b(?:near|opposite|behind|outside|at)\s+(.{3,})", text, re.IGNORECASE | re.DOTALL)
+    if landmark:
+        queries.append(landmark.group(1))
+    for query in queries:
+        found = await geocoding_service.geocode(query)
+        if found and geocoding_service.is_confident(found[2]):
+            return found[0], found[1]
+    return None
+
+
+def _canonical_citizen(db: Session, citizen: Citizen) -> Citizen:
+    """Follow the link left when a WhatsApp account is merged into a web one."""
+    merged_into = getattr(citizen, "merged_into_id", None)
+    if merged_into:
+        return db.query(Citizen).filter(Citizen.id == merged_into).first() or citizen
+    return citizen
+
+
 def _format_status_reply(ticket: Ticket) -> str:
     """Build the human-readable status reply for a citizen's ticket.
 
@@ -60,7 +152,9 @@ def _format_status_reply(ticket: Ticket) -> str:
     lines = [f"📋 Report {ref}"]
     lines.append(f"Category: {ticket.category or 'Uncategorized'}")
     status_label = (ticket.status or "reported").replace("_", " ")
-    if ticket.status == "verified":
+    if ticket.status == "needs_review":
+        status_label = "waiting for a supervisor to check the repair"
+    elif ticket.status == "verified":
         status_label = "✅ verified — resolved"
     lines.append(f"Status: {status_label}")
     priority_label = {3: "High", 2: "Medium", 1: "Low"}.get(
@@ -92,12 +186,7 @@ def _get_or_create_citizen(db: Session, phone: str, name: Optional[str] = None, 
     """Lookup citizen by phone, create if not exists. Also checks for email match to link accounts."""
     citizen = db.query(Citizen).filter(Citizen.phone == phone).first()
     if citizen:
-        # If this citizen was merged into another, return the canonical one
-        if citizen.merged_into_id:
-            canonical = db.query(Citizen).filter(Citizen.id == citizen.merged_into_id).first()
-            if canonical:
-                return canonical
-        return citizen
+        return _canonical_citizen(db, citizen)
 
     # If email provided, check if there's a web citizen with this email
     if email:
@@ -116,6 +205,8 @@ def _get_or_create_citizen(db: Session, phone: str, name: Optional[str] = None, 
             return web_citizen
 
     # Create new citizen with phone as primary identifier
+    if email and db.query(Citizen).filter(Citizen.email == email).first():
+        email = None  # already someone's; a duplicate would fail the insert
     citizen = Citizen(
         phone=phone,
         email=email or f"{phone}@whatsapp.urbanpulse",  # Placeholder email for phone-only users
@@ -171,33 +262,34 @@ async def whatsapp_webhook(
         db.add(ProcessedMessage(message_sid=message_sid))
         db.commit()
 
+    # Parse webhook payload
+    parsed = twilio_service.parse_webhook(form_dict)
+    from_number = parsed["from_number"]
+    body_text = parsed["body"]
+    media_list = parsed["media"]
+    location = parsed["location"]
+    phone = _normalize_phone(from_number)
+
     # ── Phase 4: status-check branch ──────────────────────────
     # A citizen can text "status", "track", "where" or a ticket
     # reference to query the current state of their reports
-    # without filing a new one. We classify the body BEFORE
-    # parse_webhook so the message-sid and Body fields are
-    # already in form_dict.
-    body_text_raw = (form_dict.get("Body") or "").strip()
-    intent = _classify_incoming_body(body_text_raw)
+    # without filing a new one. A message with a photo, a pin or a
+    # long sentence ("where the road meets...") is a report.
+    intent = _classify_incoming_body(body_text)
+    if media_list or location or len(body_text.split()) > 5:
+        intent = "report"
     if intent in ("status_keyword", "ticket_ref"):
-        from_number_raw = form_dict.get("From", "")
-        phone_raw = _normalize_phone(from_number_raw)
         # Look up the citizen WITHOUT creating a row — status
         # queries from unknown numbers must never produce a
-        # citizen record. The existing report path is the
-        # citizen-creation surface; the status path is read-only.
-        citizen = (
-            db.query(Citizen)
-            .filter(Citizen.phone == phone_raw)
-            .first()
-        )
+        # citizen record. The status path is read-only.
+        citizen = db.query(Citizen).filter(Citizen.phone == phone).first()
         if citizen is None:
-            await twilio_service.send_whatsapp_message(
-                from_number_raw,
+            return await _reply(
+                from_number,
                 "We couldn't find any reports for your number. "
                 "Send the issue and your location to file a new one.",
             )
-            return Response(content="", media_type="application/xml")
+        citizen = _canonical_citizen(db, citizen)
         ticket: Optional[Ticket] = None
         if intent == "status_keyword":
             ticket = (
@@ -207,7 +299,7 @@ async def whatsapp_webhook(
                 .first()
             )
         else:  # ticket_ref
-            ref = body_text_raw.upper()
+            ref = body_text.upper()
             # The confirm message shows str(id)[:8] uppercased; the
             # column is a UUID so we filter by prefix on the cast.
             tickets_with_prefix = (
@@ -223,128 +315,118 @@ async def whatsapp_webhook(
                 None,
             )
         if ticket is None:
-            await twilio_service.send_whatsapp_message(
-                from_number_raw,
+            return await _reply(
+                from_number,
                 "Report not found. Reply 'status' to check your "
                 "most recent report, or send a new issue to file one.",
             )
-            return Response(content="", media_type="application/xml")
-        await twilio_service.send_whatsapp_message(
-            from_number_raw, _format_status_reply(ticket)
-        )
-        logger.info(
-            "whatsapp_status_check",
-            phone=phone_raw,
-            intent=intent,
-            ticket_id=str(ticket.id),
-        )
-        return Response(content="", media_type="application/xml")
+        logger.info("whatsapp_status_check", phone=phone, intent=intent, ticket_id=str(ticket.id))
+        return await _reply(from_number, _format_status_reply(ticket))
     # ── end status-check branch ───────────────────────────────
 
-    # Parse webhook payload
-    parsed = twilio_service.parse_webhook(form_dict)
-    from_number = parsed["from_number"]
-    body_text = parsed["body"]
-    media_list = parsed["media"]
-    location = parsed["location"]
-
-    # Normalize phone for lookup
-    phone = _normalize_phone(from_number)
+    draft = _load_draft(db, phone)
+    if not draft and not media_list and not location and (not body_text or _GREETING.fullmatch(body_text)):
+        return await _reply(from_number, HELP_REPLY)
 
     # Extract email from message body if present (for account linking)
     email = None
-    if body_text:
-        import re
-        email_match = re.search(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b', body_text)
-        if email_match:
-            email = email_match.group(0).lower()
+    email_match = re.search(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', body_text)
+    if email_match:
+        email = email_match.group(0).lower()
 
     # Get or create citizen (need citizen for retry count)
     citizen = _get_or_create_citizen(db, phone, email=email)
 
-    # Check retry state from database
-    has_retried = citizen.whatsapp_retry_count > 0
+    # Download and rehost media now: Twilio's links do not last. What comes
+    # back is a storage key, which is what the ticket holds.
+    photo_key = draft.get("photo")
+    voice_key = draft.get("voice")
+    media_failed = False
+    for media in media_list:
+        content_type = (media.get("content_type") or "").lower()
+        kind = content_type.split("/")[0]
+        key = await twilio_service.download_media(media["url"], content_type)
+        if key is None:
+            media_failed = True
+        elif kind == "audio":
+            voice_key = key
+        else:
+            photo_key = key
 
-    # Determine location
+    texts = draft.get("texts", [])
+    if body_text and body_text not in texts:
+        texts = (texts + [body_text])[-5:]
+
+    location_source = "gps"
     lat: Optional[float] = None
     lng: Optional[float] = None
-    location_source = "gps"
-
     if location:
-        # Native WhatsApp location pin - use immediately
-        lat = location["latitude"]
-        lng = location["longitude"]
-        location_source = "gps"
-    elif body_text and not has_retried:
-        # No location pin, but has text - attempt geocoding
-        geocode_result = await geocoding_service.geocode(body_text)
-        if geocode_result:
-            geocode_lat, geocode_lng, confidence, display_name = geocode_result
-            if geocoding_service.is_confident(confidence):
-                lat = geocode_lat
-                lng = geocode_lng
-                location_source = "geocoded"
-            else:
-                # Low confidence - will prompt for location
-                pass
+        lat, lng = location["latitude"], location["longitude"]
+    elif draft.get("lat") is not None:
+        lat, lng = draft["lat"], draft["lng"]
+        location_source = draft.get("location_source", "gps")
+    elif body_text:
+        found = await _geocode_text(body_text)
+        if found:
+            (lat, lng), location_source = found, "geocoded"
 
-    # If no location determined and not yet retried, send retry prompt
-    if lat is None or lng is None:
-        if not has_retried:
-            # Increment retry count in database
-            citizen.whatsapp_retry_count = 1
+    pending = {"texts": texts, "photo": photo_key, "voice": voice_key}
+    lost_media = " We could not save the file you sent, so please send it again." if media_failed else ""
+
+    if lat is None:
+        _save_draft(db, phone, pending)
+        if body_text and citizen.whatsapp_retry_count:
+            citizen.whatsapp_retry_count = 0
             db.commit()
-            retry_msg = (
-                "We need your location to file this report. "
-                "Please share your location pin (tap 📎 → Location → Send Current Location) "
-                "or reply with a nearby landmark/address (e.g., 'near MG Road market')."
+            return await _reply(
+                from_number,
+                "Sorry, we couldn't determine your location. Please share your location pin "
+                "(tap 📎 → Location), or report on the UrbanPulse website with a map pin."
+                + lost_media,
             )
-            await twilio_service.send_whatsapp_message(from_number, retry_msg)
-            return Response(content="", media_type="application/xml")
-
-        # Already retried once - give up for v1
-        error_msg = (
-            "Sorry, we couldn't determine your location. "
-            "Please use the web app at UrbanPulse to report with a map pin, "
-            "or try again with a clear landmark."
+        citizen.whatsapp_retry_count = 1
+        db.commit()
+        saved = " We have saved your photo." if photo_key else " We have saved your voice note." if voice_key else ""
+        return await _reply(
+            from_number,
+            "We need your location to file this report. "
+            "Please share your location pin (tap 📎 → Location → Send Current Location) "
+            "or reply with a nearby landmark/address (e.g., 'near Vashi railway station')."
+            + saved + lost_media,
         )
-        await twilio_service.send_whatsapp_message(from_number, error_msg)
-        return Response(content="", media_type="application/xml")
+
+    if not (texts or photo_key or voice_key):
+        _save_draft(db, phone, {**pending, "lat": lat, "lng": lng, "location_source": location_source})
+        return await _reply(
+            from_number,
+            "Got your location. Now tell us what is wrong: send a photo, a voice note or a few words."
+            + lost_media,
+        )
 
     # Clear retry state on success (reset counter)
     citizen.whatsapp_retry_count = 0
     db.commit()
 
-    # Download and rehost media. download_media() now returns an
-    # opaque storage key (e.g. "twilio/2026/09/05/abc.jpg" for
-    # Supabase, "/uploads/..." for local dev) — NOT a URL. The
-    # serializer turns the key into a fetchable URL on every read.
-    media_key = None
-    if media_list:
-        # Use first image/media for now
-        for media in media_list:
-            if media.get("content_type", "").startswith("image/"):
-                media_key = await twilio_service.download_media(
-                    media["url"], media["content_type"]
-                )
-                break
-
-    # Create ticket with placeholder category (will be updated by pipeline)
+    description = "\n".join(texts) or "WhatsApp report without description"
+    category = _guess_category(description)
     ticket = Ticket(
         citizen_id=citizen.id,
         latitude=lat,
         longitude=lng,
-        category="Uncategorized",  # Placeholder - pipeline will classify
+        category=category,  # keyword guess; the pipeline may improve on it
         severity="medium",  # Default - pipeline will classify
-        description=body_text or "WhatsApp report without description",
-        original_media_url=media_key,
+        description=description[:2000],
+        original_media_url=photo_key,
+        voice_note_url=voice_key,
         status="reported",
         priority_score=1,
         location_source=location_source,
+        expected_resolution_at=compute_expected_resolution(category, datetime.now(timezone.utc), db),
     )
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
+    _clear_draft(db, phone)
 
     # Audit log
     audit.record_audit(
@@ -362,16 +444,13 @@ async def whatsapp_webhook(
             "phone": phone,
         },
     )
+    try:
+        from app.services import cache
+        cache.invalidate_analytics_sync()
+    except Exception:
+        pass
 
-    # Phase 2.1: hand the AI pipeline to the ARQ worker. The
-    # webhook returns immediately after the enqueue; the worker
-    # updates category, severity, priority, and assignment in
-    # the background. The confirmation reply is the same shape
-    # it was before (the user gets a reference + "officer will
-    # be assigned shortly" message), so the UX is unchanged.
-    # Enqueue failure is non-fatal: the ticket stays
-    # processing_state='pending' and the operator can re-enqueue
-    # via the SSE endpoint.
+    # Triage runs in the background; the reply does not wait for it.
     enqueued = False
     try:
         enqueued = await enqueue_triage(str(ticket.id))
@@ -381,27 +460,20 @@ async def whatsapp_webhook(
         # Twilio webhook.
         logger.error("whatsapp_enqueue_failed", ticket_id=str(ticket.id), error=str(e))
 
-    # Send confirmation reply. The user-visible message does not
-    # depend on the pipeline result anymore — we no longer wait
-    # for category / priority before replying. A subsequent
-    # message or the web app will pick up the assigned officer.
     ticket_ref = str(ticket.id)[:8].upper()
-    if enqueued:
-        confirm_msg = (
-            f"✅ Report received! Reference: {ticket_ref}\n"
-            f"Our team will review and assign an officer shortly. "
-            f"Track updates at UrbanPulse."
-        )
-    else:
-        confirm_msg = (
-            f"✅ Report received! Reference: {ticket_ref}\n"
-            f"Our team will review and categorize this shortly."
-        )
+    attached = " and ".join(n for n, k in (("photo", photo_key), ("voice note", voice_key)) if k)
+    confirm_msg = f"✅ Report received! Reference: {ticket_ref}\n"
+    if category != "Uncategorized":
+        confirm_msg += f"Type: {category}\n"
+    if attached:
+        confirm_msg += f"Your {attached} is attached.\n"
+    confirm_msg += (
+        "Our team will review and assign an officer shortly."
+        if enqueued else "Our team will review and categorize this shortly."
+    )
+    confirm_msg += " Reply 'status' any time to check on it." + lost_media
 
-    await twilio_service.send_whatsapp_message(from_number, confirm_msg)
-
-    # Return empty TwiML response (Twilio expects XML but empty is fine)
-    return Response(content="", media_type="application/xml")
+    return await _reply(from_number, confirm_msg)
 
 
 @router.get("/health")

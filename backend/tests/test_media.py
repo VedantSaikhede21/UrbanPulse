@@ -194,3 +194,35 @@ def db_session_officer():
         conn.execute(text("DELETE FROM tickets WHERE id = :id"), {"id": ticket_id})
     delete_officer(engine, officer_id)
     engine.dispose()
+
+
+# ── WhatsApp media download ───────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_twilio_voice_note_follows_the_redirect_and_is_stored(local):
+    import httpx
+
+    from app.services.twilio_service import TwilioService
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, "authorization" in request.headers))
+        if request.url.host == "api.twilio.com":
+            return httpx.Response(307, headers={"location": "https://media.twiliocdn.com/x"})
+        return httpx.Response(200, content=b"OggS" + b"\x00" * 20)
+
+    service = TwilioService()
+    service.account_sid, service.auth_token = "sid", "token"
+    client = service.client
+    client._transport = httpx.MockTransport(handler)
+    client._mounts = {}
+
+    key = await service.download_media("https://api.twilio.com/m", "audio/ogg; codecs=opus")
+
+    assert key.startswith("/twilio/") and key.endswith(".ogg")
+    assert seen == [("api.twilio.com", True), ("media.twiliocdn.com", False)]
+    assert await service.download_media("https://evil.example/m", "audio/ogg") is None
+    assert await service.download_media("https://api.twilio.com/m", "text/html") is None
+    local.delete(key)
