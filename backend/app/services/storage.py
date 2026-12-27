@@ -128,6 +128,15 @@ class LocalStorage(Storage):
         except FileNotFoundError:
             pass
 
+    def read_bytes(self, key: str) -> bytes:
+        root = os.path.realpath(self.directory)
+        full_path = os.path.realpath(os.path.join(root, key.lstrip("/")))
+        # Keys reach this from request bodies, so never follow one outside.
+        if os.path.commonpath([root, full_path]) != root:
+            raise FileNotFoundError(key)
+        with open(full_path, "rb") as f:
+            return f.read()
+
 
 # ── Supabase (production) backend ───────────────────────────────
 
@@ -192,6 +201,9 @@ class SupabaseStorage(Storage):
             # Storage delete is best-effort; the upload pipeline
             # must not be blocked by a missing object.
             pass
+
+    def read_bytes(self, key: str) -> bytes:
+        return self._bucket_handle.download(key)
 
 
 # ── Singleton + factory ────────────────────────────────────────
