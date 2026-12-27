@@ -435,3 +435,16 @@ def test_wrong_codes_run_out(client, world, outbox):
 def test_linking_says_so_without_twilio(client, world):
     res = _link(client, world.headers("owner"), phone="+919855555555")
     assert res.status_code == 503 and "not set up" in res.json()["detail"]
+
+
+# ── First super_admin ────────────────────────────────────
+
+
+def test_bootstrap_super_admin(client, world, capsys):
+    from scripts.create_super_admin import main as bootstrap
+
+    email = f"{world.ids['owner'][:8]}@perm.test"
+    with pytest.raises(SystemExit, match="already exists"):
+        bootstrap([email])
+    bootstrap([email, "--force"])
+    assert client.get("/api/me", headers=world.headers("owner")).json()["role"] == "super_admin"
