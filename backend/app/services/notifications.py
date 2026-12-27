@@ -79,7 +79,7 @@ def _serialize(n: Notification) -> dict:
     return {
         "id": str(n.id),
         "ticket_id": str(n.ticket_id),
-        "title": n.title,
+        "title": getattr(n, "title", ""),
         "category": None,  # join deferred to caller if needed
         "status": n.type,  # legacy field; the frontend reads `type`
         "message": n.message,
