@@ -39,11 +39,15 @@ def _reset_rate_limiter():
     state is cleared."""
     try:
         from app.limiter import limiter
+        from app.main import app
 
-        storage = getattr(limiter, "_storage", None)
-        reset = getattr(storage, "reset", None)
-        if callable(reset):
-            reset()
+        # test_limiter_storage reloads app.limiter; the routes keep the
+        # limiter the app was built with, so both need clearing.
+        for each in (limiter, app.state.limiter):
+            storage = getattr(each, "_storage", None)
+            reset = getattr(storage, "reset", None)
+            if callable(reset):
+                reset()
     except Exception:
         pass
     yield
