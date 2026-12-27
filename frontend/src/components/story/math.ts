@@ -78,6 +78,23 @@ export const CHECK_STOPS = Array.from({ length: 6 }, (_, i) => {
   return { x: underX(x), y: underY(CABLE[n][1]), distance: cableLength[n] };
 });
 
+/** Lamps clipped to the cable in the 3D picture. */
+export const LAMPS = [1.17, 1.55, 2.29, 2.67, 3.41, 3.79, 4.53, 4.91, 6.03].map(x => {
+  const n = CABLE.findIndex(p => p[0] >= x);
+  return { x, left: underX(x), top: underY(CABLE[n][1] + 0.044) };
+});
+
+/** The stretch of the water main that is cut open, in stage pixels. */
+export const PIPE = {
+  left: underX(3.46), top: underY(-1.13 + 0.069), width: 1.08 * PX_PER_M, height: 0.138 * PX_PER_M,
+};
+
+/** After the junction box only the roads cable stays pink. */
+export const BRANCHES = [
+  { team: 'Roads', z: -0.788 }, { team: 'Water', z: -0.93 },
+  { team: 'Sanitation', z: -1.02 }, { team: 'Electrical', z: -1.11 },
+].map(b => ({ team: b.team, left: underX(5.87), top: underY(b.z) }));
+
 export const CABLE_ENTRY = 0.33;
 export const CABLE_EXIT = CABLE_END - 0.12;
 const STOPS = [CABLE_ENTRY, ...CHECK_STOPS.map(s => s.distance), CABLE_EXIT];

@@ -1,7 +1,7 @@
 import { createFilm, lastFrame } from './film';
 import { createFlock } from './flock';
 import {
-  CABLE_END, CABLE_ENTRY, CABLE_EXIT, CHECK_STOPS, DIVE_CAMERAS, DROP_CAMERAS, H, PX_PER_M, W,
+  CABLE_END, CABLE_ENTRY, CABLE_EXIT, CHECK_STOPS, DIVE_CAMERAS, DROP_CAMERAS, H, LAMPS, PIPE, PX_PER_M, W,
   alongCable, cameraAt, clamp, ease, mix, onCable, project, ramp, underX, underY,
 } from './math';
 import type { Point } from './math';
@@ -39,6 +39,7 @@ const HOLE = [-0.25, -0.72, -0.1] as const;
 /** The before/after line cannot be dragged into the headline or off the edge. */
 const CUT_RANGE = [560, 1390] as const;
 const CARD_HEIGHT = 312;
+const TICKET = { width: 268, height: 84 };
 
 const wave = (x: number, y: number, p: number) =>
   y + 16 * Math.sin(x / 210 + p * 5) + 8 * Math.sin(x / 97 - p * 7);
@@ -47,6 +48,17 @@ function wavePath(y: number, p: number, bottom?: number) {
   let d = '';
   for (let x = -40; x <= W + 40; x += 40) d += `${d ? 'L' : 'M'}${x} ${wave(x, y, p).toFixed(1)}`;
   return bottom === undefined ? d : `${d}L${W + 40} ${bottom}L-40 ${bottom}Z`;
+}
+
+/** Surface of the water in the cut-open pipe; `level` runs from 0 (dry) to 1. */
+function waterPath(level: number, time: number, lag: number) {
+  const { width, height } = PIPE;
+  let d = `M0 ${height}`;
+  for (let x = 0; x <= width; x += 20) {
+    const ripple = 2.6 * Math.sin(x / 38 - time * 3.1 + lag) + 1.6 * Math.sin(x / 17 - time * 4.3 + lag * 2);
+    d += `L${x} ${(height * (1 - level) + ripple * Math.min(1, level * 4)).toFixed(1)}`;
+  }
+  return `${d}L${width} ${height}Z`;
 }
 
 const style = (el: HTMLElement | SVGElement, css: Partial<CSSStyleDeclaration>) => Object.assign(el.style, css);
@@ -69,12 +81,18 @@ export function startStory(root: HTMLElement): () => void {
     finder: find('finder'), flash: find('flash'), photo: find('photo'), streak: find('streak'),
     height: find('height'), dot: find('dot'), grab: find<HTMLButtonElement>('grab'),
     rail: find('rail'), loading: find('loading'), start: find('start'),
+    ticket: find('ticket'), ticketName: find('ticket-name'),
     firstStop: find('stop-first'), lastStop: find('stop-last'),
   };
   const ring = root.querySelector<SVGElement>('.sd-ring')!;
   const tide = root.querySelector<SVGElement>('.sd-tide')!;
   const tidePaths = [...tide.querySelectorAll('path')];
   const cards = [...root.querySelectorAll<HTMLElement>('.sd-card')];
+  const lamps = [...root.querySelectorAll('.sd-lamp')];
+  const branches = [...root.querySelectorAll('.sd-branch')];
+  const stamps = [...root.querySelectorAll('.sd-stamp')];
+  const water = [...root.querySelectorAll<SVGPathElement>('.sd-water path')];
+  const bubbles = [...root.querySelectorAll<SVGCircleElement>('.sd-water circle')];
   const chapters = [...el.rail.querySelectorAll('button')];
 
   const listeners = new AbortController();
@@ -267,6 +285,43 @@ export function startStory(root: HTMLElement): () => void {
       card.classList.toggle('is-on', away < 0.42);
     });
 
+    // The report hangs under the dot and gets one stamp per check.
+    const carried = cardsOn ? ease(0.05, 0.4, cableX) * (1 - ease(6.95, 7.2, cableX)) : 0;
+    show(el.ticket, carried > 0);
+    if (carried > 0) {
+      style(el.ticket, {
+        left: `${dot[0] - TICKET.width / 2}px`,
+        top: `${Math.min(dot[1] + 34, H - cropBottom - TICKET.height - 14)}px`,
+        opacity: String(carried),
+        transform: `scale(${mix(0.4, 1, carried)})`,
+      });
+      let done = 0;
+      stamps.forEach((stamp, i) => {
+        const stamped = distance >= CHECK_STOPS[i].distance - 0.05;
+        stamp.classList.toggle('is-on', stamped);
+        if (stamped) done++;
+      });
+      const name = done === stamps.length ? 'Now it is a ticket' : 'Your report';
+      if (el.ticketName.textContent !== name) el.ticketName.textContent = name;
+    }
+
+    // The ground answers as the report passes: lamps, water, the split cable.
+    lamps.forEach((lamp, i) => lamp.classList.toggle('is-on', cardsOn && cableX > LAMPS[i].x));
+    const splitting = cardsOn && cableX > 5.12 && cableX < 6.12;
+    branches.forEach(branch => branch.classList.toggle('is-on', splitting));
+    const flowing = cardsOn && cableX > 2.3 && cableX < 5.4;
+    if (flowing) {
+      const level = 0.78 * ease(2.85, 3.75, cableX);
+      water.forEach((path, i) => path.setAttribute('d', waterPath(level + (i === 0 ? 0.05 : 0), time, i * 2.4)));
+      bubbles.forEach((bubble, i) => {
+        const along = (time * (70 + i * 9) + i * 170) % PIPE.width;
+        const depth = 0.25 + ((i * 37) % 50) / 100;
+        bubble.setAttribute('cx', along.toFixed(1));
+        bubble.setAttribute('cy', (PIPE.height * (1 - level * depth)).toFixed(1));
+        bubble.style.opacity = level > 0.3 ? '0.75' : '0';
+      });
+    }
+
     // ----- back up to a repaired road
     if (p >= SCENE.rise[0] && p < SCENE.compare[0]) {
       const up = ramp(SCENE.rise, p);
@@ -375,7 +430,7 @@ export function startStory(root: HTMLElement): () => void {
       else button.removeAttribute('aria-current');
     });
 
-    return leaving || returning || rippling;
+    return leaving || returning || rippling || flowing;
   };
 
   // ---------- the loop: runs only while something moves

@@ -20,7 +20,8 @@ const Picture: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 const NEARBY = [[70, 30], [318, 40], [300, 118], [88, 112], [356, 84], [36, 72]];
 const LEVELS = ['Low', 'Medium', 'High'];
-const TEAMS = ['Water', 'Roads', 'Sanitation', 'Electrical'];
+/** Open jobs per officer in the example; the new one goes to the shortest list. */
+const OPEN_JOBS = [4, 3, 1, 4];
 const HOURS = Array.from({ length: 12 }, (_, i) => {
   const angle = (i * Math.PI) / 6;
   const at = (r: number) => `${(194 + r * Math.sin(angle)).toFixed(1)} ${(70 - r * Math.cos(angle)).toFixed(1)}`;
@@ -106,18 +107,21 @@ export const CHECKS: Check[] = [
     detail: 'The least busy officer gets it.',
     picture: (
       <Picture>
-        {TEAMS.map((team, i) => {
-          const y = 17 + i * 36;
+        {OPEN_JOBS.map((jobs, i) => {
+          const x = 52 + i * 95;
+          const free = jobs === Math.min(...OPEN_JOBS);
+          const color = free ? FOREST : SAGE;
           return (
-            <React.Fragment key={team}>
-              <path d={`M6 70C90 70 110 ${y} 214 ${y}`} stroke="#C9D8C3" strokeWidth={3} />
-              <text x="240" y={y + 6} fill={INK} stroke="none" fontSize="18" fontWeight={i === 1 ? 650 : 400}>{team}</text>
-              <circle cx="220" cy={y} r="6" fill={SAGE} stroke="none" />
+            <React.Fragment key={x}>
+              <circle cx={x} cy="16" r="11" fill={color} stroke="none" />
+              <path d={`M${x - 21} 52c0-28 42-28 42 0Z`} fill={color} stroke="none" />
+              {Array.from({ length: jobs }, (_, n) => (
+                <rect key={n} x={x - 21} y={62 + n * 16} width="42" height="11" rx="3" fill={PALE} stroke="none" />
+              ))}
+              {free && <rect className="sd-fill sd-wait-3" x={x - 21} y={62 + jobs * 16} width="42" height="11" rx="3" fill={PINK} stroke="none" />}
             </React.Fragment>
           );
         })}
-        <path className="sd-line" pathLength={1} stroke={PINK} strokeWidth={4.5} d="M6 70C90 70 110 53 214 53" />
-        <circle className="sd-grow sd-wait-3" cx="220" cy="53" r="10" fill={PINK} stroke={INK} />
       </Picture>
     ),
   },

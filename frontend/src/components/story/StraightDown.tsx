@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { CHECKS } from './checks';
 import { CHAPTERS, TIDE_BANDS, startStory } from './engine';
+import { BRANCHES, LAMPS, PIPE } from './math';
 import './story.css';
 
 const MOTION_KEY = 'up:story-motion';
@@ -102,8 +103,16 @@ const MovingStory = React.memo(() => (
         <canvas className="sd-film sd-full" width="1440" height="900" aria-hidden="true" />
         <img className="sd-block sd-full" src="/story/img/block-broken.webp" alt="A cut-out piece of road with a water-filled pothole and a pink cone" />
         <div className="sd-under" aria-hidden="true">
-          <img src="/story/img/under-1.webp" alt="" />
-          <img src="/story/img/under-2.webp" alt="" />
+          <img src="/story/img/ground-1.webp" alt="" />
+          <img src="/story/img/ground-2.webp" alt="" />
+          <svg className="sd-water" style={PIPE} viewBox={`0 0 ${PIPE.width} ${PIPE.height}`}>
+            <path fill="#5F9C82" />
+            <path fill="#8CC2A6" fillOpacity="0.8" />
+            {[3, 2, 4, 2.5, 3.5, 2].map((r, i) => <circle key={i} r={r} fill="#E3F2E8" />)}
+          </svg>
+          <div className="sd-glass" style={PIPE} />
+          {LAMPS.map(({ x, left, top }) => <i key={x} className="sd-lamp" style={{ left, top }} />)}
+          {BRANCHES.map(({ team, left, top }) => <span key={team} className="sd-branch" style={{ left, top }}>{team}</span>)}
         </div>
         <div className="sd-compare sd-full">
           <img className="sd-fixed sd-full" src="/story/img/block-fixed.webp" alt="The same road, repaired" />
@@ -167,6 +176,20 @@ const MovingStory = React.memo(() => (
           <ellipse rx="40" ry="17" />
           <ellipse rx="40" ry="17" />
         </svg>
+        <div className="sd-ticket" aria-hidden="true">
+          <img src="/story/img/photo.webp" alt="" />
+          <div>
+            <b className="sd-ticket-name">Your report</b>
+            <div className="sd-stamps">
+              {CHECKS.map(check => (
+                <svg key={check.question} className="sd-stamp" viewBox="0 0 24 24">
+                  <circle className="sd-stamp-place" cx="12" cy="12" r="10" />
+                  <g><circle cx="12" cy="12" r="11" /><path d="M7 12.5l3.4 3.4L17 9" /></g>
+                </svg>
+              ))}
+            </div>
+          </div>
+        </div>
         <div className="sd-streak" aria-hidden="true" />
         <div className="sd-height" aria-hidden="true" />
         <div className="sd-dot">
@@ -198,7 +221,7 @@ const StillStory: React.FC<{ onPlay: () => void }> = ({ onPlay }) => {
         <h2>Down here,<br />it doesn’t.</h2>
         <p>So you take one photo.</p>
       </section>
-      <section className="sd-scene-dark" style={scene('under-1')}>
+      <section className="sd-scene-dark" style={scene('ground-1')}>
         <h2>The rest happens<br />underneath.</h2>
         <ul>
           {CHECKS.map(check => (
