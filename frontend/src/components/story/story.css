@@ -1,19 +1,26 @@
-/* The home page opening. Everything is scoped to .sd; names start with sd-. */
-.sd {
+/* The home page opening. Names start with sd-; the colors are shared with home.css. */
+.sd, .hm {
   --ink: #08231a;
-  --forest: #12402f;
-  --soft: #e3ecdc;
-  --pink: #ff3d94;
+  --forest: #0b5a3c;
+  --sage: #9db79a;
+  --soft: #f3f6ef;
+  --pink: #f2709c;
+  --petal: #ff8fb2; /* the pink, on forest */
   --light: #f3f7ee;
-  --card: #f6f8f1;
+  --card: #fbfcf8;
+  --muted: #3f5f50;
+  --mist: #c6d6c0;
+  --lamp: #ffdfa8;
   --out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.sd {
   position: relative;
   background: var(--soft);
   color: var(--ink);
   font: 400 17px/1.45 'Anek Latin', system-ui, sans-serif;
 }
 /* Matches the splash screen (index.html) so the first paint does not flash. */
-html.is-home body { background: #e3ecdc; }
+html.is-home body { background: #a9d2f0; }
 .sd ::selection { background: var(--pink); color: var(--ink); }
 .sd h1, .sd h2, .sd h3, .sd .sd-say {
   margin: 0;
@@ -38,7 +45,7 @@ html.is-home body { background: #e3ecdc; }
   border-radius: 99px; background: var(--pink); color: var(--ink); font-weight: 600; white-space: nowrap;
   transition: background 0.18s;
 }
-.sd-pill:hover { background: #ff69ad; }
+.sd-pill:hover { background: var(--petal); }
 .sd-big { height: 54px; padding: 0 28px; font-size: 18px; }
 .sd-underlined { padding: 4px 0; border-bottom: 1.5px solid currentColor; }
 .sd-actions { display: flex; flex-wrap: wrap; gap: 28px; align-items: center; }
@@ -99,10 +106,10 @@ html.is-home body { background: #e3ecdc; }
 .sd-grab::after { right: 0; border-left-color: var(--ink); }
 .sd-streak {
   width: 4px; height: 150px; margin-left: -2px; border-radius: 4px; z-index: 5; transform-origin: bottom;
-  background: linear-gradient(rgb(255 61 148 / 0), var(--pink));
+  background: linear-gradient(rgb(242 112 156 / 0), var(--pink));
 }
 .sd-height {
-  z-index: 6; opacity: 0; padding: 3px 13px; border-radius: 99px; background: rgb(246 248 241 / 0.92);
+  z-index: 6; opacity: 0; padding: 3px 13px; border-radius: 99px; background: rgb(251 252 248 / 0.92);
   font-size: 17px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .sd-ring { width: 300px; height: 160px; margin: -80px 0 0 -150px; overflow: visible; }
@@ -168,7 +175,7 @@ html.is-home body { background: #e3ecdc; }
 .sd-ticket-name { display: block; margin-bottom: 5px; font-size: 16px; line-height: 1.25; }
 .sd-stamps { display: flex; gap: 4px; }
 .sd-stamp { width: 23px; height: 23px; overflow: visible; }
-.sd-stamp-place { fill: none; stroke: #9db79a; stroke-width: 1.5; stroke-dasharray: 3 3; }
+.sd-stamp-place { fill: none; stroke: var(--sage); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .sd-stamp g {
   opacity: 0; transform: scale(2.4) rotate(-25deg); transform-origin: 12px 12px;
   transition: transform 0.28s cubic-bezier(0.5, 0, 0.9, 0.6), opacity 0.12s;

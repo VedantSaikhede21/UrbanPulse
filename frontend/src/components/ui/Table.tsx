@@ -110,16 +110,16 @@ export function Table<T>({
     }
   }, [chosen.length, ids.length]);
 
-  const checkbox = 'w-4 h-4 rounded border-border-default text-brand-lime focus:ring-brand-lime focus:ring-2';
+  const checkbox = 'h-5 w-5';
 
   return (
     <div className={className}>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse" aria-label="Data table" aria-busy={loading}>
-          <thead className="bg-surface-elevated">
+          <thead>
             <tr>
               {selectable && (
-                <th className="px-4 py-3 w-12">
+                <th className="px-3 py-3 w-12">
                   <input
                     ref={selectAllRef}
                     type="checkbox"
@@ -136,18 +136,18 @@ export function Table<T>({
                   scope="col"
                   style={{ width: col.width }}
                   aria-sort={sort?.key === col.key ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
-                  className={`px-4 py-3 text-overline font-semibold uppercase tracking-wider text-text-tertiary ${alignClass(col.align)} ${col.className || ''}`}
+                  className={`border-b-[1.5px] border-ink/70 px-3 pb-3 pt-1 text-sm font-semibold text-muted ${alignClass(col.align)} ${col.className || ''}`}
                 >
                   {col.sortable ? (
                     <button
                       type="button"
                       onClick={() => toggleSort(col.key)}
-                      className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime rounded"
+                      className="inline-flex items-center gap-1 hover:text-ink rounded"
                     >
                       {col.header}
                       <span aria-hidden="true">
-                        {sort?.key !== col.key ? <ChevronsUpDown size={10} className="text-text-quaternary" />
-                          : sort.direction === 'asc' ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+                        {sort?.key !== col.key ? <ChevronsUpDown size={14} className="text-muted" />
+                          : sort.direction === 'asc' ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       </span>
                     </button>
                   ) : col.header}
@@ -155,13 +155,13 @@ export function Table<T>({
               ))}
             </tr>
           </thead>
-          <tbody className="bg-surface-card divide-y divide-border-subtle">
+          <tbody className="divide-y divide-line">
             {loading
               ? Array.from({ length: loadingRows }).map((_, i) => (
                 <tr key={i}>
                   {selectable && <td />}
                   {columns.map(col => (
-                    <td key={col.key} className="px-4 py-3"><Skeleton className="h-4 w-3/4" /></td>
+                    <td key={col.key} className="px-3 py-3"><Skeleton className="h-4 w-3/4" /></td>
                   ))}
                 </tr>
               ))
@@ -172,10 +172,10 @@ export function Table<T>({
                   <tr
                     key={id}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    className={`${isSelected ? 'bg-brand-soft' : striped && index % 2 === 1 ? 'bg-surface-hover/50' : ''} ${hoverable && !isSelected ? 'hover:bg-surface-hover' : ''} ${onRowClick ? 'cursor-pointer' : ''}`}
+                    className={`${isSelected ? 'bg-sage/30' : striped && index % 2 === 1 ? 'bg-sage/20' : ''} ${hoverable && !isSelected ? 'hover:bg-sage/20' : ''} ${onRowClick ? 'cursor-pointer' : ''}`}
                   >
                     {selectable && (
-                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                      <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -188,7 +188,7 @@ export function Table<T>({
                     {columns.map(col => (
                       <td
                         key={col.key}
-                        className={`px-4 py-3 text-xs text-text-primary align-middle ${alignClass(col.align)} ${col.sticky ? 'sticky left-0 z-10 bg-surface-card' : ''} ${col.className || ''}`}
+                        className={`px-3 py-3.5 align-middle ${alignClass(col.align)} ${col.sticky ? 'sticky left-0 z-10 bg-paper' : ''} ${col.className || ''}`}
                       >
                         {col.accessor(row)}
                       </td>
@@ -207,17 +207,17 @@ export function Table<T>({
         />
       )}
       {!loading && pageSize && data.length > 0 && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-border-subtle text-xs text-text-tertiary">
+        <div className="flex items-center justify-between gap-3 px-3 py-3 border-t border-line text-sm text-muted">
           <span>
             {current * pageSize + 1}–{current * pageSize + rows.length} of {sorted.length}
           </span>
           {pages > 1 && (
             <span className="flex items-center gap-2">
               <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0}
-                className="focus-ring px-2.5 py-1 border border-border-default rounded disabled:opacity-40">Previous</button>
+                className="btn btn-sm">Previous</button>
               <span>Page {current + 1} of {pages}</span>
               <button type="button" onClick={() => setPage(current + 1)} disabled={current === pages - 1}
-                className="focus-ring px-2.5 py-1 border border-border-default rounded disabled:opacity-40">Next</button>
+                className="btn btn-sm">Next</button>
             </span>
           )}
         </div>
@@ -225,71 +225,3 @@ export function Table<T>({
     </div>
   );
 }
-
-export interface TableBodyProps {
-  children: React.ReactNode;
-}
-
-const TableBody = ({ children }: TableBodyProps) => (
-  <div className="bg-surface-card" role="rowgroup">{children}</div>
-);
-
-export interface TableRowProps {
-  children: React.ReactNode;
-  className?: string;
-  selected?: boolean;
-  striped?: boolean;
-  hoverable?: boolean;
-  onClick?: () => void;
-}
-
-const TableRow = ({ children, className = '', selected, striped, hoverable, onClick }: TableRowProps) => (
-  <div
-    className={`
-      flex items-center transition-colors duration-100
-      ${selected ? 'bg-brand-soft border-l-2 border-brand-lime' : ''}
-      ${striped ? 'bg-surface-hover/50' : ''}
-      ${hoverable && !selected ? 'hover:bg-surface-hover' : ''}
-      ${onClick ? 'cursor-pointer' : ''}
-      ${className}
-    `}
-    role="row"
-    onClick={onClick}
-  >
-    {children}
-  </div>
-);
-
-export interface TableCellProps {
-  children: React.ReactNode;
-  className?: string;
-  align?: 'left' | 'center' | 'right';
-  sticky?: boolean;
-  width?: string;
-}
-
-const TableCell = ({ children, className = '', align = 'left', sticky, width }: TableCellProps) => (
-  <div
-    className={`
-      px-4 py-3 font-body-sm text-text-primary
-      ${align === 'center' ? 'text-center' : align === 'right' ? 'text-right' : ''}
-      ${sticky ? 'sticky left-0 z-10 bg-surface-card' : ''}
-      ${className}
-    `}
-    style={{ width, minWidth: width }}
-    role="cell"
-  >
-    {children}
-  </div>
-);
-
-export interface TableHeaderProps {
-  children: React.ReactNode;
-  className?: string;
-}
-
-const TableHeader = ({ children, className = '' }: TableHeaderProps) => (
-  <div className={`bg-surface-elevated ${className}`} role="rowgroup">{children}</div>
-);
-
-export { TableBody, TableRow, TableCell, TableHeader };

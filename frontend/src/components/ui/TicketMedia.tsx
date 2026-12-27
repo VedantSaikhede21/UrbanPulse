@@ -26,10 +26,10 @@ export function TicketMedia({ url, kind, alt, onReload }: {
 
   if (failed) {
     return (
-      <div role="status" className="flex flex-wrap items-center gap-2 rounded bg-panel-bg p-3 text-xs text-text-secondary">
+      <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-sage/25 p-4">
         <ImageOff size={14} aria-hidden="true" />
         {kind === 'audio' ? 'The voice note could not be played.' : 'The file could not be loaded.'}
-        <button type="button" className="text-brand-lime underline" onClick={() => { setSrc(url); setFailed(false); onReload(); }}>
+        <button type="button" className="link font-semibold" onClick={() => { setSrc(url); setFailed(false); onReload(); }}>
           Try again
         </button>
       </div>
@@ -37,14 +37,14 @@ export function TicketMedia({ url, kind, alt, onReload }: {
   }
 
   if (kind === 'audio') {
-    return <audio src={src} controls aria-label={alt} onError={() => setFailed(true)} className="w-full h-8" />;
+    return <audio src={src} controls aria-label={alt} onError={() => setFailed(true)} className="w-full" />;
   }
   if (/\.(mp4|mov|webm)(\?|$)/i.test(src)) {
-    return <video src={src} controls aria-label={alt} onError={() => setFailed(true)} className="w-full rounded max-h-80 object-contain bg-black" />;
+    return <video src={src} controls aria-label={alt} onError={() => setFailed(true)} className="w-full max-h-[460px] rounded-xl bg-sage/30 object-contain" />;
   }
   return (
     <a href={src} target="_blank" rel="noreferrer" aria-label={`${alt} (opens full size)`}>
-      <img src={src} alt={alt} onError={() => setFailed(true)} className="w-full rounded max-h-80 object-contain bg-black" />
+      <img src={src} alt={alt} onError={() => setFailed(true)} className="w-full max-h-[460px] rounded-xl bg-sage/30 object-contain" />
     </a>
   );
 }

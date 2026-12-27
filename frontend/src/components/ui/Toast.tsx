@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
-import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+import { X } from 'lucide-react';
 
 type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -25,39 +25,10 @@ export const useToast = (): ToastContextValue => {
   return ctx;
 };
 
-const icons: Record<ToastType, React.ElementType> = {
-  success: CheckCircle,
-  error: AlertCircle,
-  warning: AlertTriangle,
-  info: Info,
-};
-
-const iconColors: Record<ToastType, string> = {
-  success: 'text-status-resolved',
-  error: 'text-status-escalated',
-  warning: 'text-status-progress',
-  info: 'text-status-new',
-};
-
-const borderColors: Record<ToastType, string> = {
-  success: 'border-status-resolved/30',
-  error: 'border-status-escalated/30',
-  warning: 'border-status-progress/30',
-  info: 'border-status-new/30',
-};
-
-const bgColors: Record<ToastType, string> = {
-  success: 'bg-status-resolved/10',
-  error: 'bg-status-escalated/10',
-  warning: 'bg-status-progress/10',
-  info: 'bg-status-new/10',
-};
-
 const ToastItem: React.FC<{
   data: ToastData;
   onDismiss: (id: string) => void;
 }> = ({ data, onDismiss }) => {
-  const Icon = icons[data.type];
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
   const startTimeRef = useRef<number>(Date.now());
   const remainingRef = useRef<number>(data.duration ?? 5000);
@@ -105,28 +76,16 @@ const ToastItem: React.FC<{
       aria-live="polite"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className={`
-        flex items-start gap-3 p-4 rounded-lg border shadow-lg shadow-black/30
-        backdrop-blur-md
-        ${bgColors[data.type]}
-        ${borderColors[data.type]}
-        animate-slide-in-right
-      `}
+      className="on-forest flex animate-rise items-start gap-3 rounded-xl bg-ink p-4 text-paper shadow-float"
     >
-      <Icon size={18} className={`shrink-0 mt-0.5 ${iconColors[data.type]}`} />
-      <div className="flex-1 min-w-0">
-        <p className="text-caption font-semibold text-foreground">{data.title}</p>
-        {data.message && (
-          <p className="text-meta text-tertiary mt-0.5 leading-relaxed">{data.message}</p>
-        )}
+      {/* Pink for something to act on, sage for good news. */}
+      <span aria-hidden="true" className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${data.type === 'error' || data.type === 'warning' ? 'bg-petal' : 'bg-sage'}`} />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{data.title}</p>
+        {data.message && <p className="text-sm text-mist">{data.message}</p>}
       </div>
-      <button
-        type="button"
-        onClick={() => onDismiss(data.id)}
-        className="shrink-0 text-gray-500 hover:text-foreground transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-lime rounded"
-        aria-label="Dismiss notification"
-      >
-        <X size={14} />
+      <button type="button" onClick={() => onDismiss(data.id)} className="-m-1 rounded p-1 text-mist hover:text-paper" aria-label="Dismiss notification">
+        <X size={18} />
       </button>
     </div>
   );

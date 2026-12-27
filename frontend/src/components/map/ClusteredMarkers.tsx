@@ -1,34 +1,29 @@
 import { useState, type ReactNode } from 'react';
 import { Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
 import { divIcon, latLngBounds } from 'leaflet';
+import { statusPin } from './pins';
 
 export interface MapItem {
   id: string;
   lat: number;
   lng: number;
-  color: string;
-  radius: number;
+  status: string;
+  late?: boolean;
+  /** Width of the mark in pixels. */
+  size?: number;
   /** Read out for the marker and shown on hover. */
   label: string;
   popup: ReactNode;
 }
 
-const MERGE_PX = 36;
-
-function dot(color: string, radius: number) {
-  const size = radius * 2;
-  return divIcon({
-    className: '',
-    html: `<span style="display:block;width:${size}px;height:${size}px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6)"></span>`,
-    iconSize: [size, size],
-  });
-}
+const MERGE_PX = 34;
 
 function bubble(count: number) {
+  const size = Math.min(56, 34 + count);
   return divIcon({
-    className: '',
-    html: `<span style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#C6F135;color:#0d0d0d;font:700 13px sans-serif;border:2px solid #161616">${count}</span>`,
-    iconSize: [34, 34],
+    className: 'custom-map-marker',
+    html: `<span style="display:grid;place-items:center;width:${size}px;height:${size}px;border-radius:50%;background:#0b5a3c;color:#f3f6ef;font-weight:600;font-size:15px;border:2.5px solid #fbfcf8;box-shadow:0 3px 8px rgb(8 35 26/.55)">${count}</span>`,
+    iconSize: [size, size],
   });
 }
 
@@ -57,7 +52,7 @@ export function ClusteredMarkers({ items }: { items: MapItem[] }) {
         const first = group[0];
         if (group.length === 1) {
           return (
-            <Marker key={first.id} position={[first.lat, first.lng]} icon={dot(first.color, first.radius)} title={first.label} alt={first.label}>
+            <Marker key={first.id} position={[first.lat, first.lng]} icon={statusPin(first.status, first.late, first.size)} title={first.label} alt={first.label}>
               <Popup>{first.popup}</Popup>
             </Marker>
           );

@@ -1,24 +1,23 @@
-import { deadlineFlag, statusBadgeValue, statusDescription, statusLabel } from '../../lib/ticketStatus';
+import { deadlineFlag, statusDescription, statusLabel, statusMarkSvg } from '../../lib/ticketStatus';
 import type { Ticket } from '../../lib/types';
 
-const TONE: Record<string, string> = {
-  new: 'bg-status-new/10 text-status-new',
-  progress: 'bg-status-progress/10 text-status-progress',
-  resolved: 'bg-status-resolved/10 text-status-resolved',
-  verified: 'bg-status-verified/10 text-status-verified',
-};
+/** The ring for a status. The markup is built from constants only, never from user text. */
+export function StatusMark({ status, late, size }: { status: string; late?: boolean; size?: number }) {
+  return <span className="inline-block shrink-0" dangerouslySetInnerHTML={{ __html: statusMarkSvg(status, late, size) }} />;
+}
 
-const BASE = 'inline-flex items-center h-5 px-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] rounded whitespace-nowrap';
+type Dated = Pick<Ticket, 'status' | 'expected_resolution_at' | 'escalated_at'>;
 
 /** The status by its own name, plus a flag when the deadline has passed. */
-export function StatusBadge({ ticket }: { ticket: Pick<Ticket, 'status' | 'expected_resolution_at' | 'escalated_at'> }) {
+export function StatusBadge({ ticket, hideFlag }: { ticket: Dated; hideFlag?: boolean }) {
   const flag = deadlineFlag(ticket);
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={`${BASE} ${TONE[statusBadgeValue(ticket.status)]}`} title={statusDescription(ticket.status)}>
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+      <span className="inline-flex items-center gap-2 whitespace-nowrap font-semibold" title={statusDescription(ticket.status)}>
+        <StatusMark status={ticket.status} late={!!flag} />
         {statusLabel(ticket.status)}
       </span>
-      {flag && <span className={`${BASE} bg-status-escalated/10 text-status-escalated`}>{flag}</span>}
+      {flag && !hideFlag && <span className="marked whitespace-nowrap">{flag === 'Overdue' ? 'Late' : 'Late, raised'}</span>}
     </span>
   );
 }

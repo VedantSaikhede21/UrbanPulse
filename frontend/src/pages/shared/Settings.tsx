@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Moon, Bell, Shield, LogOut, Globe, Monitor, Smartphone, Map as MapIcon, User, KeyRound } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
+import { useSignOut } from '../../hooks/useSignOut';
+import { AccountTabs } from '../../components/layout/AccountTabs';
+import { Notice, Page, Section, fieldClass, plainButton } from '../../components/ui/kit';
 import { Toggle } from '../../components/ui/Toggle';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/ui/Toast';
@@ -14,28 +12,11 @@ import {
 } from '../../lib/preferences';
 import { apiJson, type Me } from '../../lib/staff';
 
-const SETTINGS_SECTIONS = [
-  { id: 'appearance', title: 'Appearance', icon: Monitor },
-  { id: 'notifications', title: 'Notification Preferences', icon: Bell },
-  { id: 'account', title: 'Account', icon: Shield },
-];
-
-const field = 'focus-ring rounded-lg border border-border-default bg-background px-3 py-2 text-sm text-foreground';
-const button = 'focus-ring rounded-lg bg-brand-lime px-4 py-2 text-xs font-semibold text-background disabled:opacity-50 disabled:cursor-not-allowed';
-
-/** A fact about the app, styled so it cannot be mistaken for a control. */
-const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <span className="font-mono text-[10px] uppercase tracking-wider text-text-quaternary">{children}</span>
-);
-
 export const Settings: React.FC = () => {
   useDocumentTitle('Settings');
-  const breadcrumbs = useBreadcrumbs();
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user } = useAuth();
+  const { leave, signingOut } = useSignOut();
   const { toast } = useToast();
-  const navigate = useNavigate();
-  const [activeSection, setActiveSection] = useState('appearance');
-  const [signingOut, setSigningOut] = useState(false);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [mapStyle, setMapStyle] = useState<MapStyle>(getDefaultMap);
@@ -114,190 +95,107 @@ export const Settings: React.FC = () => {
     }, 'Password changed');
   };
 
-  const handleSignOut = async () => {
-    if (signingOut) return;
-    setSigningOut(true);
-    try {
-      await signOut();
-      toast({ type: 'success', title: 'Signed out', message: 'Your session has ended securely.' });
-      navigate(isStaff ? '/auth/staff-login' : '/auth/citizen-login', { replace: true });
-    } catch {
-      toast({ type: 'error', title: 'Sign out failed', message: 'Please try again.' });
-    } finally {
-      setSigningOut(false);
-    }
-  };
-
-  const loadFailed = prefsError && (
-    <p role="alert" className="text-xs text-status-escalated">
-      Your settings could not be loaded. {prefsError}{' '}
-      <button type="button" onClick={loadAccount} className="underline">Try again</button>
-    </p>
-  );
-  const signInRow = (
-    <SettingRow icon={LogOut} label="Account access" description="Sign in to manage these settings">
-      <button type="button" onClick={() => navigate('/auth/citizen-login')} className={button}>Sign In</button>
-    </SettingRow>
+  const loadFailed = user && prefsError && (
+    <Notice late role="alert" title="Your settings could not be loaded" action={<button type="button" onClick={loadAccount} className={plainButton}>Try again</button>}>
+      {prefsError}
+    </Notice>
   );
 
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-8 min-h-screen text-foreground font-sans">
-      <Breadcrumbs items={breadcrumbs} />
-      <div className="border-b border-border-default pb-6">
-        <h1 className="text-2xl font-serif italic font-bold">Settings</h1>
-        <p className="text-text-tertiary text-xs mt-1">Manage your preferences, notifications, and account.</p>
-      </div>
+    <Page
+      narrow
+      title="Settings"
+      lead="Changes are saved as you make them."
+      actions={me?.role === 'citizen' && <AccountTabs />}
+    >
+      {loadFailed}
 
-      <div className="flex gap-2 border-b border-border-default pb-4 overflow-x-auto">
-        {SETTINGS_SECTIONS.map(s => {
-          const Icon = s.icon;
-          return (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => setActiveSection(s.id)}
-              className={`focus-ring flex items-center gap-2 px-4 py-2 rounded text-xs font-medium transition-all whitespace-nowrap ${
-                activeSection === s.id
-                  ? 'bg-brand-lime/10 text-brand-lime border border-brand-lime/20'
-                  : 'text-text-secondary hover:text-foreground border border-transparent'
-              }`}
-              aria-pressed={activeSection === s.id}
-            >
-              <Icon size={14} />
-              {s.title}
-            </button>
-          );
-        })}
-      </div>
+      <Section title="On screen">
+        <Rows>
+          <Row label="Default map" detail={user ? 'Used whenever a map opens.' : 'Saved on this device.'}>
+            <div role="group" aria-label="Default map" className="segmented">
+              {(['street', 'satellite'] as const).map(style => (
+                <button key={style} type="button" aria-pressed={mapStyle === style} disabled={saving === 'prefs'} onClick={() => chooseMap(style)}>
+                  {style === 'street' ? 'Street' : 'Satellite'}
+                </button>
+              ))}
+            </div>
+          </Row>
+          <Row label="Language" detail="Translations are not available yet.">English</Row>
+          <Row label="Theme" detail="The app has one light theme.">Light</Row>
+        </Rows>
+      </Section>
 
-      <motion.div key={activeSection} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
-        {activeSection === 'appearance' && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-serif italic font-bold">Appearance</h2>
-            {user && loadFailed}
-            <SettingRow icon={MapIcon} label="Default map" description={user ? 'Used when a map opens.' : 'Saved on this device.'}>
-              <select aria-label="Default map" value={mapStyle} disabled={saving === 'prefs'}
-                onChange={e => chooseMap(e.target.value as MapStyle)} className={field}>
-                <option value="street">Street</option>
-                <option value="satellite">Satellite</option>
-              </select>
-            </SettingRow>
-            <SettingRow icon={Moon} label="Theme" description="The app has one dark theme.">
-              <Note>Dark</Note>
-            </SettingRow>
-            <SettingRow icon={Globe} label="Language" description="Translations are not available yet.">
-              <Note>English</Note>
-            </SettingRow>
-          </div>
-        )}
+      <Section title="What we tell you">
+        <Rows>
+          {isStaff ? (
+            <Row label="Notices in the app" detail="These go to the resident who sent the report. New and late work shows up in your queue, so there is nothing to switch off here." />
+          ) : prefs && (
+            <>
+              <Row label="Report updates" detail="A notice in the app when your report moves on.">
+                <Toggle aria-label="Report updates" checked={prefs.notify_status} disabled={saving === 'prefs'} onChange={e => updatePrefs({ notify_status: e.target.checked })} />
+              </Row>
+              <Row label="Late reports" detail="A notice in the app when your report passes its deadline.">
+                <Toggle aria-label="Late reports" checked={prefs.notify_escalation} disabled={saving === 'prefs'} onChange={e => updatePrefs({ notify_escalation: e.target.checked })} />
+              </Row>
+            </>
+          )}
+          <Row label="Push and email" detail="Browser push and email digests are not available yet.">Not available</Row>
+        </Rows>
+      </Section>
 
-        {activeSection === 'notifications' && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-serif italic font-bold">Notification Preferences</h2>
-            {!user ? (!authLoading && signInRow) : (
-              <>
-                {loadFailed}
-                {isStaff ? (
-                  <p className="text-body-sm text-text-secondary">
-                    In-app notifications go to the resident who filed a report. Staff see new work and overdue tickets in their queue and dashboards, so there is nothing to switch off here.
-                  </p>
-                ) : prefs && (
-                  <>
-                    <SettingRow icon={Bell} label="Report updates" description="In-app notice when your report changes status.">
-                      <Toggle aria-label="Report updates" checked={prefs.notify_status} disabled={saving === 'prefs'}
-                        onChange={e => updatePrefs({ notify_status: e.target.checked })} />
-                    </SettingRow>
-                    <SettingRow icon={Bell} label="Escalation alerts" description="In-app notice when your report passes its deadline.">
-                      <Toggle aria-label="Escalation alerts" checked={prefs.notify_escalation} disabled={saving === 'prefs'}
-                        onChange={e => updatePrefs({ notify_escalation: e.target.checked })} />
-                    </SettingRow>
-                  </>
-                )}
-              </>
+      {user && (
+        <Section title="Your account">
+          <div className="space-y-8 border-t-[1.5px] border-sage pt-6">
+            <form onSubmit={saveName} className="flex flex-wrap items-end gap-3">
+              <label className="field-label min-w-0 flex-1 !mb-0">Display name
+                <input value={name} onChange={e => setName(e.target.value)} required maxLength={100} className={`${fieldClass} mt-1.5 font-normal`} />
+              </label>
+              <button type="submit" className="btn" disabled={!me || !name.trim() || name.trim() === me.name || saving !== null}>
+                {saving === 'name' ? 'Saving…' : 'Save name'}
+              </button>
+            </form>
+
+            {hasPassword ? (
+              <form onSubmit={savePassword}>
+                <h3 className="text-xl font-semibold">Change your password</h3>
+                <div className="mt-3 grid gap-4 md:grid-cols-3">
+                  {([['current', 'Current password', 'current-password'], ['next', 'New password', 'new-password'], ['confirm', 'New password again', 'new-password']] as const)
+                    .map(([key, label, autoComplete]) => (
+                      <label key={key} className="field-label">{label}
+                        <input type="password" autoComplete={autoComplete} required minLength={key === 'current' ? undefined : 8}
+                          value={passwords[key]} onChange={e => setPasswords({ ...passwords, [key]: e.target.value })}
+                          className={`${fieldClass} mt-1.5 font-normal`} />
+                      </label>
+                    ))}
+                </div>
+                <button type="submit" className="btn mt-3" disabled={saving !== null}>{saving === 'password' ? 'Changing…' : 'Change password'}</button>
+              </form>
+            ) : (
+              <p><span className="font-semibold">Password.</span> <span className="text-muted">You sign in with Google, so your password is managed there.</span></p>
             )}
-            <SettingRow icon={Smartphone} label="Push and email" description="Browser push and email digests are not available yet.">
-              <Note>Not available</Note>
-            </SettingRow>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-6">
+              <p>Signed in as <strong>{user.email ?? user.phone}</strong></p>
+              <button type="button" onClick={leave} disabled={signingOut} aria-busy={signingOut} aria-label="Sign out of your account" className="btn">
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            </div>
           </div>
-        )}
-
-        {activeSection === 'account' && (
-          <div className="space-y-3">
-            <h2 className="text-lg font-serif italic font-bold">Account</h2>
-            {!user ? (!authLoading && signInRow) : (
-              <>
-                {loadFailed}
-                <form onSubmit={saveName} className="bg-surface-card border border-border-default rounded-lg p-4 flex items-end gap-3">
-                  <User size={16} className="text-text-secondary mb-2.5" />
-                  <label className="flex-1 text-xs text-text-tertiary">Display name
-                    <input value={name} onChange={e => setName(e.target.value)} required maxLength={100} className={`${field} mt-1 w-full`} />
-                  </label>
-                  <button type="submit" className={button} disabled={!me || !name.trim() || name.trim() === me.name || saving !== null}>
-                    {saving === 'name' ? 'Saving…' : 'Save name'}
-                  </button>
-                </form>
-
-                {hasPassword ? (
-                  <form onSubmit={savePassword} className="bg-surface-card border border-border-default rounded-lg p-4 space-y-3">
-                    <p className="flex items-center gap-2 text-sm"><KeyRound size={16} className="text-text-secondary" /> Change password</p>
-                    <div className="grid grid-cols-3 gap-3">
-                      {([['current', 'Current password', 'current-password'], ['next', 'New password', 'new-password'], ['confirm', 'Repeat new password', 'new-password']] as const)
-                        .map(([key, label, autoComplete]) => (
-                          <label key={key} className="text-xs text-text-tertiary">{label}
-                            <input type="password" autoComplete={autoComplete} required minLength={key === 'current' ? undefined : 8}
-                              value={passwords[key]} onChange={e => setPasswords({ ...passwords, [key]: e.target.value })}
-                              className={`${field} mt-1 w-full`} />
-                          </label>
-                        ))}
-                    </div>
-                    <button type="submit" className={button} disabled={saving !== null}>
-                      {saving === 'password' ? 'Changing…' : 'Change password'}
-                    </button>
-                  </form>
-                ) : (
-                  <SettingRow icon={KeyRound} label="Password" description="You sign in with Google, so your password is managed there.">
-                    <Note>Google</Note>
-                  </SettingRow>
-                )}
-
-                <SettingRow icon={LogOut} label="Sign Out" description={user.email ?? 'End your current session'}>
-                  <button type="button" onClick={handleSignOut} disabled={signingOut} aria-busy={signingOut} aria-label="Sign out of your account"
-                    className="focus-ring px-3 py-1.5 text-xs font-medium text-status-escalated border border-status-escalated/30 rounded hover:bg-status-escalated/10 disabled:opacity-50">
-                    {signingOut ? 'Signing out…' : 'Sign Out'}
-                  </button>
-                </SettingRow>
-              </>
-            )}
-          </div>
-        )}
-      </motion.div>
-    </div>
+        </Section>
+      )}
+    </Page>
   );
 };
 
-function SettingRow({
-  icon: Icon,
-  label,
-  description,
-  children,
-}: {
-  icon: React.ElementType;
-  label: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 bg-surface-card border border-border-default rounded-lg p-4">
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-full bg-border-default/30 flex items-center justify-center">
-          <Icon size={16} className="text-text-secondary" />
-        </div>
-        <div>
-          <p className="text-sm text-text-primary">{label}</p>
-          {description && <p className="text-[10px] text-text-tertiary mt-0.5">{description}</p>}
-        </div>
-      </div>
-      {children}
+const Rows: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="border-t-[1.5px] border-sage">{children}</div>;
+
+const Row: React.FC<{ label: string; detail: string; children?: React.ReactNode }> = ({ label, detail, children }) => (
+  <div className="flex items-center justify-between gap-8 border-b border-line py-4">
+    <div>
+      <p className="font-semibold">{label}</p>
+      <p className="max-w-[56ch] text-muted">{detail}</p>
     </div>
-  );
-}
+    <div className="shrink-0 text-muted">{children}</div>
+  </div>
+);

@@ -29,7 +29,7 @@ export const CHAPTERS = [
   { name: 'City', at: 13.4 },
 ];
 
-export const TIDE_BANDS = ['#C3D3BD', '#9DB79A', '#5F8A70', '#2C5B45', '#12402F'];
+export const TIDE_BANDS = ['#DCE5D6', '#9DB79A', '#5C8F72', '#2B7350', '#0B5A3C'];
 const BAND_OFFSET = [0, 26, 64, 116, 186];
 
 const INK = '#08231A';
@@ -38,6 +38,9 @@ const LIGHT = '#F3F7EE';
 const HOLE = [-0.25, -0.72, -0.1] as const;
 /** The before/after line cannot be dragged into the headline or off the edge. */
 const CUT_RANGE = [560, 1390] as const;
+/** The front of the cable, in metres; and the dot's size once it is in there. */
+const CABLE_FACE = -2.23;
+const BEAD = 1.5;
 const CARD_HEIGHT = 312;
 const TICKET = { width: 268, height: 84 };
 
@@ -59,6 +62,13 @@ function waterPath(level: number, time: number, lag: number) {
     d += `L${x} ${(height * (1 - level) + ripple * Math.min(1, level * 4)).toFixed(1)}`;
   }
   return `${d}L${width} ${height}Z`;
+}
+
+/** Place and size of the dot as a bead that rides inside the cable, at depth `z`. */
+function inCable(camera: number[], x: number, z: number): [Point, number] {
+  const at = project(camera, x, CABLE_FACE, z);
+  const metre = Math.abs(project(camera, x, CABLE_FACE, z - 0.1)[1] - at[1]) * 10;
+  return [at, (BEAD * metre) / PX_PER_M];
 }
 
 const style = (el: HTMLElement | SVGElement, css: Partial<CSSStyleDeclaration>) => Object.assign(el.style, css);
@@ -203,10 +213,13 @@ export function startStory(root: HTMLElement): () => void {
     text('here', p, 0.5, 1, { x: fallX - 126, y: top + 34, rise: 50, out: -70 });
     text('street', p, 2.55, 3.1, { y: top - 26 });
     text('photo', p, 3.18, 3.5, { y: top - 26 });
-    const rippling = p > 2.6 && p < 3.3;
+    // The hole ripples when the view lands, and again when the dot sinks into it.
+    const sinking = p > 4.3 && p < 4.75;
+    const rippling = (p > 2.6 && p < 3.3) || sinking;
+    const [ringX, ringY] = sinking ? project(cameraAt(DIVE_CAMERAS, dive), ...HOLE) : landed;
     show(ring, rippling);
     ring.classList.toggle('is-on', rippling);
-    style(ring, { left: `${landed[0]}px`, top: `${landed[1]}px` });
+    style(ring, { left: `${ringX}px`, top: `${ringY}px`, opacity: sinking ? String(1 - ease(4.55, 4.75, p)) : '1' });
 
     // ----- the photo
     const focus = ease(SCENE.finder[0], 3.45, p);
@@ -238,14 +251,20 @@ export function startStory(root: HTMLElement): () => void {
     }
 
     // ----- going under the road
+    // The dot sinks into the pothole, then comes out inside the cable below.
     if (p >= SCENE.dive[0] && p < SCENE.under[0]) {
-      const toEdge = ease(0.12, 0.5, dive);
-      const down = ease(0.5, 1, dive);
-      const [x, z] = down > 0 ? onCable(CABLE_ENTRY * down) : [HOLE[0], mix(-0.1, -0.17, toEdge)];
-      dot = project(cameraAt(DIVE_CAMERAS, dive), x, mix(HOLE[1], -2.23, toEdge), z);
-      dotScale = mix(0.8, 1.5, dive);
-      ringWidth = 2.5 + 0.5 * dive;
-      if (dive > 0.75) ringColor = LIGHT;
+      const diveCamera = cameraAt(DIVE_CAMERAS, dive);
+      const sunk = ease(0.23, 0.38, dive);
+      if (sunk < 1) {
+        dot = project(diveCamera, HOLE[0], HOLE[1], HOLE[2] - 0.05 * sunk);
+        dotScale = 0.8 * (1 - sunk);
+        ringWidth = 2.5 * (1 - sunk);
+      } else {
+        [dot, dotScale] = inCable(diveCamera, ...onCable(CABLE_ENTRY * ease(0.46, 1, dive)));
+        dotScale *= ease(0.44, 0.62, dive);
+        ringWidth = 3 * ease(0.62, 0.95, dive);
+        ringColor = LIGHT;
+      }
     }
     text('under', p, 4.84, 5.24, { y: H - cropBottom - 190 });
 
@@ -263,7 +282,7 @@ export function startStory(root: HTMLElement): () => void {
     const pan = clamp((cableX - HOLE[0]) * PX_PER_M, 0, 7.56 * PX_PER_M);
     if (p >= SCENE.under[0] && p < SCENE.under[1]) {
       dot = [underX(cableX) - pan, underY(cableZ)];
-      dotScale = 1.5;
+      dotScale = BEAD;
       ringWidth = 3;
       ringColor = LIGHT;
     }
@@ -325,14 +344,21 @@ export function startStory(root: HTMLElement): () => void {
     // ----- back up to a repaired road
     if (p >= SCENE.rise[0] && p < SCENE.compare[0]) {
       const up = ramp(SCENE.rise, p);
-      const [, z] = onCable(mix(CABLE_EXIT, CABLE_END, ease(0, 0.35, up)));
-      dot = project(
-        cameraAt(DIVE_CAMERAS, 1 - up), HOLE[0],
-        mix(-2.23, HOLE[1], ease(0.35, 0.8, up)), mix(z, 0.03, ease(0.25, 0.4, up)),
-      );
-      dotScale = mix(1.5, 0.8, up);
-      ringWidth = 2.5;
-      if (up < 0.3) ringColor = LIGHT;
+      const riseCamera = cameraAt(DIVE_CAMERAS, 1 - up);
+      const left = ease(0.2, 0.36, up);
+      if (left < 1) {
+        // The film's cable comes up beside the hole, so only the depth is needed.
+        const [, z] = onCable(mix(CABLE_EXIT, CABLE_END, ease(0, 0.32, up)));
+        [dot, dotScale] = inCable(riseCamera, HOLE[0], z);
+        dotScale *= 1 - left;
+        ringWidth = 3 * (1 - ease(0.04, 0.24, up));
+        ringColor = LIGHT;
+      } else {
+        const out = ease(0.64, 0.82, up);
+        dot = project(riseCamera, HOLE[0], HOLE[1], 0.03);
+        dotScale = 0.8 * out + 0.25 * Math.sin(Math.PI * ramp([0.7, 0.95], up));
+        ringWidth = 2.5 * out;
+      }
     }
     text('fix', p, 9.62, 10.12);
 
@@ -414,9 +440,10 @@ export function startStory(root: HTMLElement): () => void {
     }
     show(el.birds, leaving || returning);
 
-    // ----- the pink dot never leaves the screen
+    // ----- the pink dot leads the eye; it is out of sight only inside the road
     el.dot.style.transform = `translate(${dot[0].toFixed(1)}px,${dot[1].toFixed(1)}px) scale(${dotScale.toFixed(3)})`;
-    el.dot.style.setProperty('--ring-width', `${ringWidth / dotScale}px`);
+    show(el.dot, dotScale > 0.02);
+    el.dot.style.setProperty('--ring-width', `${ringWidth / Math.max(dotScale, 0.02)}px`);
     el.dot.style.setProperty('--ring-color', ringColor);
 
     const darkScene = (p > 1.12 && p < 2.25) || (p > 4.6 && p < 9.5) || p > 12.42;

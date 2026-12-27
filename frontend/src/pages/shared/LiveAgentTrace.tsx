@@ -1,87 +1,74 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Activity, Sparkles, CheckCircle2, AlertCircle, Loader, Play, ClipboardPaste } from 'lucide-react';
+import { STEPS } from '../../components/home/steps';
+import { AgentTrace } from '../../components/ui/AgentTrace';
+import { Notice, Page, Section } from '../../components/ui/kit';
+import { StatusMark } from '../../components/ui/StatusBadge';
+import { useToast } from '../../components/ui/Toast';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useTriageStream } from '../../hooks/useTriageStream';
-import { useToast } from '../../components/ui/Toast';
+import { statusLabel } from '../../lib/ticketStatus';
+import { plural } from '../../lib/time';
 
-const AGENT_ICONS: Record<string, string> = {
-  'CX Agent': '🌐',
-  'Vision Agent': '👁️',
-  'Trust & Fraud Agent': '🛡️',
-  'Deduplication Agent': '🔍',
-  'Priority Agent': '⚡',
-  'Routing Agent': '🗺️',
-  'Escalation Agent': '⏰',
-  'Verification Agent': '✅',
-  'Analytics Agent': '📊',
-  'Pipeline': '🤖',
-};
+/** The streetlight from the front page, for someone without a report of their own. */
+const EXAMPLE = STEPS.map(({ verb, result, detail, who }) => ({
+  title: verb, agent: who, action: result, reasoning: detail, node: verb, status: 'done' as const,
+}));
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function validateUUID(uuid: string): boolean {
-  return UUID_REGEX.test(uuid);
-}
+const REPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const LiveAgentTrace: React.FC = () => {
-  useDocumentTitle('Agent Trace');
+  useDocumentTitle('Watch the agents');
   const { ticketId: routeTicketId } = useParams<{ ticketId?: string }>();
   const [searchParams] = useSearchParams();
   const [ticketId, setTicketId] = useState(() => routeTicketId || searchParams.get('ticketId') || '');
-  // The ticket being followed; the input can be edited without disturbing it.
+  // The report being followed; the field can be edited without disturbing it.
   const [active, setActive] = useState<string | null>(() =>
-    routeTicketId && validateUUID(routeTicketId) ? routeTicketId : null,
+    routeTicketId && REPORT_ID.test(routeTicketId) ? routeTicketId : null,
   );
   const [run, setRun] = useState(0);
-  const { steps, phase, result: finalResult, error: streamError } = useTriageStream(active, run);
+  const { steps, phase, result, error: streamError } = useTriageStream(active, run);
   const [inputError, setInputError] = useState<string | null>(null);
   const [cleared, setCleared] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const running = phase === 'following';
-  const done = phase === 'done';
+  const done = phase === 'done' && !cleared;
   const error = inputError ?? (cleared ? null : streamError);
   const shownSteps = cleared ? [] : steps;
 
-  // Auto-scroll as steps arrive
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (steps.length) end.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [steps]);
 
-  function startTrace() {
-    const trimmedId = ticketId.trim();
-    if (!trimmedId) return;
-    if (!validateUUID(trimmedId)) {
-      setInputError('Invalid Ticket ID format. Please enter a valid UUID.');
-      toast({ type: 'error', title: 'Invalid Ticket ID', message: 'Please enter a valid UUID format.' });
+  function start(e: React.FormEvent) {
+    e.preventDefault();
+    const id = ticketId.trim();
+    if (!REPORT_ID.test(id)) {
+      setInputError('That is not a full report number. It has 36 characters, with dashes.');
       return;
     }
     setInputError(null);
     setCleared(false);
-    setActive(trimmedId);
+    setActive(id);
     setRun(r => r + 1);
   }
 
-  function stopTrace() {
-    setActive(null);
+  function paste() {
+    navigator.clipboard.readText().then(
+      text => {
+        if (REPORT_ID.test(text.trim())) {
+          setTicketId(text.trim());
+          setInputError(null);
+        } else {
+          toast({ type: 'error', title: 'No report number copied', message: 'Copy the full number of a report first.' });
+        }
+      },
+      () => toast({ type: 'error', title: 'Could not paste', message: 'Your browser did not allow it. Paste with Ctrl V instead.' }),
+    );
   }
 
-  function handlePaste() {
-    navigator.clipboard.readText().then(text => {
-      const trimmed = text.trim();
-      if (validateUUID(trimmed)) {
-        setTicketId(trimmed);
-        toast({ type: 'success', title: 'Ticket ID pasted', message: 'Click Run Pipeline to start' });
-      } else {
-        toast({ type: 'error', title: 'Invalid UUID', message: 'Clipboard does not contain a valid Ticket UUID.' });
-      }
-    }).catch(() => {
-      toast({ type: 'error', title: 'Paste failed', message: 'Could not read clipboard. Please paste manually.' });
-    });
-  }
-
-  function clearTicketId() {
+  function clear() {
     setTicketId('');
     setInputError(null);
     setCleared(true);
@@ -89,170 +76,55 @@ export const LiveAgentTrace: React.FC = () => {
   }
 
   return (
-    <div className="p-6 max-w-5xl mx-auto min-h-screen font-sans text-foreground space-y-6">
-
-      {/* Header */}
-      <div className="border-b border-panel-border pb-6">
-        <div className="flex items-center gap-2 text-brand-lime mb-1">
-          <Sparkles size={18} className="animate-pulse" />
-          <h1 className="text-xl font-serif italic font-bold">Live Agent Trace Console</h1>
-        </div>
-        <p className="text-gray-500 text-xs">
-          Enter a Ticket ID to see what each agent decided. If the report is still being sorted, steps appear as they happen.
-        </p>
-      </div>
-
-      {/* Controls */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="relative flex-1 min-w-0">
+    <Page
+      narrow
+      title={running ? 'The agents are working' : done ? `${plural(shownSteps.length, 'decision')}, each with a reason` : 'Watch the agents work'}
+      lead="Every report passes a line of agents. Each makes one decision and says why. If a report is still being sorted, the steps appear here as they happen."
+    >
+      <form onSubmit={start}>
+        <label htmlFor="trace-ticket-id" className="field-label">Report number</label>
+        <div className="flex flex-wrap gap-3">
           <input
-            id="trace-ticket-id"
-            type="text"
-            aria-label="Paste a Ticket UUID"
-            placeholder="Paste a Ticket UUID (from /citizen/dashboard)..."
-            value={ticketId}
-            onChange={e => setTicketId(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && !running && startTrace()}
-            className="w-full bg-panel-card border border-panel-border rounded px-4 py-2.5 text-xs font-mono text-foreground focus:outline-none focus:border-brand-lime pr-12"
+            id="trace-ticket-id" type="text" value={ticketId} spellCheck={false} autoComplete="off"
+            onChange={e => { setTicketId(e.target.value); setInputError(null); }}
+            placeholder="2d67a95f-64c1-49ef-936f-d29a6096fb12"
+            aria-describedby="trace-hint" className="field min-w-0 flex-1 tnum"
           />
-          {ticketId && (
-            <button
-              type="button"
-              onClick={clearTicketId}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-200 text-xs"
-              aria-label="Clear ticket ID"
-            >
-              ✕
-            </button>
-          )}
+          <button type="button" onClick={paste} disabled={running} className="btn">Paste</button>
+          {ticketId && !running && <button type="button" onClick={clear} className="btn">Clear</button>}
+          {running
+            ? <button type="button" onClick={() => setActive(null)} className="btn btn-dark">Stop</button>
+            : <button type="submit" disabled={!ticketId.trim()} className="btn btn-main">Watch it</button>}
         </div>
-        <button
-          type="button"
-          onClick={handlePaste}
-          disabled={running}
-          className="flex items-center gap-1.5 bg-panel-bg border border-panel-border hover:border-brand-lime/30 text-text-primary hover:text-foreground font-medium px-4 py-2.5 rounded text-xs transition-colors disabled:opacity-50"
-          aria-label="Paste Ticket UUID from clipboard"
-        >
-          <ClipboardPaste size={14} />
-          Paste
-        </button>
-        {!running ? (
-          <button
-            onClick={startTrace}
-            disabled={!ticketId.trim() || !validateUUID(ticketId.trim())}
-            className="flex items-center gap-2 bg-brand-lime text-background hover:bg-brand-lime-hover disabled:bg-gray-800 disabled:text-gray-500 font-semibold px-5 py-2.5 rounded text-xs transition-colors"
-            aria-disabled={!ticketId.trim() || !validateUUID(ticketId.trim())}
-          >
-            <Play size={14} />
-            Run Pipeline
-          </button>
-        ) : (
-          <button
-            onClick={stopTrace}
-            className="flex items-center gap-2 bg-status-escalated/10 border border-status-escalated/30 text-status-escalated hover:bg-status-escalated/10 font-semibold px-5 py-2.5 rounded text-xs transition-colors"
-          >
-            Stop
-          </button>
-        )}
-        {!ticketId.trim() && !running && !validateUUID(ticketId.trim()) && (
-          <span className="text-[10px] text-gray-500 font-mono">Enter a valid UUID</span>
-        )}
-      </div>
+        <p id="trace-hint" className="mt-2 text-sm text-muted">It is at the end of the web address when a report is open. You can only open reports your account may see.</p>
+      </form>
 
-      {/* Pipeline Feed */}
-      {(shownSteps.length > 0 || running) && (
-        <div className="bg-panel-card border border-panel-border rounded-lg overflow-hidden">
-          {/* Header bar */}
-          <div className="flex items-center gap-2 px-5 py-3 border-b border-panel-border bg-panel-bg">
-            <Activity size={14} className={`${running ? 'text-brand-lime animate-pulse' : 'text-gray-400'}`} />
-            <span className="font-mono text-[10px] uppercase tracking-widest text-gray-400">
-              {running ? 'Pipeline Running...' : done ? 'Pipeline Complete' : 'Stopped'}
-            </span>
-            <span className="ml-auto font-mono text-[10px] text-gray-600">
-              {shownSteps.length} step{shownSteps.length !== 1 ? 's' : ''}
-            </span>
-          </div>
+      {error && <Notice late role="alert" title={error} />}
 
-          {/* Steps */}
-          <div className="p-5 space-y-4 max-h-[480px] overflow-y-auto">
-            {shownSteps.map((step, i) => (
-              <div key={i} className="flex gap-4 animate-fade-in">
-                {/* Icon column */}
-                <div className="flex flex-col items-center">
-                  <div className="w-8 h-8 rounded-full bg-brand-soft border border-brand-lime/20 flex items-center justify-center text-base shrink-0">
-                    {AGENT_ICONS[step.agent] || '🤖'}
-                  </div>
-                  {i < shownSteps.length - 1 && (
-                    <div className="w-px flex-1 bg-panel-border/60 mt-2" />
-                  )}
-                </div>
+      {(shownSteps.length > 0 || running) && <AgentTrace steps={shownSteps} running={running} />}
 
-                {/* Content */}
-                <div className="pb-4 flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-xs font-bold text-gray-100">{step.agent}</span>
-                    <span className="text-[10px] font-mono text-brand-lime bg-brand-soft px-2 py-0.5 rounded-full border border-brand-lime/10">
-                      {step.action}
-                    </span>
-                    <CheckCircle2 size={12} className="text-brand-lime ml-auto shrink-0" />
-                  </div>
-                  <p className="text-[11px] text-gray-400 leading-relaxed">{step.reasoning}</p>
-                </div>
+      {!shownSteps.length && !running && !error && (
+        <Section title="An example: one dark streetlight"><AgentTrace steps={EXAMPLE} running={false} /></Section>
+      )}
+
+      {done && result && (
+        <Section title="What they decided">
+          <dl className="grid grid-cols-2 border-t-[1.5px] border-sage md:grid-cols-4">
+            {([
+              ['Type', result.category as string],
+              ['Severity', <span className="capitalize">{result.severity as string}</span>],
+              ['Priority', `${result.priority_score} of 3`],
+              ['Status', <span className="inline-flex items-center gap-2"><StatusMark status={String(result.status)} />{statusLabel(String(result.status))}</span>],
+            ] as [string, React.ReactNode][]).map(([label, value]) => (
+              <div key={label} className="border-b border-line py-4 pr-4">
+                <dt className="text-sm text-muted">{label}</dt>
+                <dd className="text-lg font-semibold">{value}</dd>
               </div>
             ))}
-
-            {/* Running spinner */}
-            {running && (
-              <div className="flex items-center gap-3 text-gray-400 py-2">
-                <Loader size={16} className="animate-spin text-brand-lime" />
-                <span className="text-xs font-mono">Waiting for next agent...</span>
-              </div>
-            )}
-
-            <div ref={bottomRef} />
-          </div>
-        </div>
+          </dl>
+        </Section>
       )}
-
-      {/* Final Result Card */}
-      {done && !cleared && finalResult && (
-        <div className="bg-brand-soft border border-brand-lime/20 rounded-lg p-5 space-y-3">
-          <div className="flex items-center gap-2 text-brand-lime">
-            <CheckCircle2 size={18} />
-            <span className="font-serif italic font-bold text-base">Triage result</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
-            {[
-              { label: 'Category', value: finalResult.category as string },
-              { label: 'Severity', value: finalResult.severity as string },
-              { label: 'Priority', value: `Level ${finalResult.priority_score}` },
-              { label: 'Status', value: finalResult.status as string },
-            ].map(item => (
-              <div key={item.label} className="bg-panel-bg border border-panel-border rounded p-3">
-                <span className="text-gray-500 block text-[10px] mb-0.5">{item.label}</span>
-                <span className="text-white font-semibold capitalize">{item.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Error */}
-      {error && (
-        <div className="bg-status-escalated/10 border border-status-escalated/30 rounded-lg p-4 flex gap-3 items-start">
-          <AlertCircle size={16} className="text-status-escalated shrink-0 mt-0.5" />
-          <p className="text-status-escalated text-xs leading-relaxed">{error}</p>
-        </div>
-      )}
-
-      {/* Empty state */}
-      {shownSteps.length === 0 && !running && !error && (
-        <div className="border border-dashed border-panel-border/60 rounded-lg py-16 text-center text-gray-500">
-          <Sparkles className="mx-auto mb-3 text-gray-700" size={28} />
-          <p className="text-sm font-serif italic">Enter a ticket ID above to launch the AI pipeline</p>
-          <p className="text-[11px] mt-1 text-gray-600 font-mono">Copy any UUID from the Citizen Dashboard</p>
-        </div>
-      )}
-    </div>
+      <div ref={end} />
+    </Page>
   );
 };

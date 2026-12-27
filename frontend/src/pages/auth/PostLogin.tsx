@@ -24,7 +24,7 @@ function canOpen(role: UserRole, path: string): boolean {
 }
 
 export default function PostLogin() {
-  useDocumentTitle('Redirecting...');
+  useDocumentTitle('Signing in');
   const { user, me, role, requestRejected, loading, profileError } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -56,7 +56,6 @@ export default function PostLogin() {
     return (
       <AuthLayout
         variant="citizen"
-        eyebrow="Sign in"
         title="That link didn't work"
         subtitle="It may have expired or been used already."
         footer={<AuthLink to="/auth/citizen-login">Back to sign in</AuthLink>}

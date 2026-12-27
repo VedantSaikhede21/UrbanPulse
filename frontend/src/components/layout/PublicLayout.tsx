@@ -1,116 +1,106 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Map, Home, Users, ArrowRight } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Bell } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { apiFetch } from '../../lib/api';
+import { AccountMenu } from './AccountMenu';
+import { CommandPalette } from './CommandPalette';
+import { Logo } from './Logo';
+import { accountLinks, isCurrent, siteLinks } from './nav';
 
-interface PublicLayoutProps {
-  children: React.ReactNode;
-}
-
-const NAV = [
-  // `compact: true` links are hidden below md so the header cannot overflow a
-  // 360-400px phone (logo + 4 links measured 394px at 375px).
-  { to: '/', label: 'Home', icon: Home, compact: true },
-  { to: '/public-map', label: 'City map', icon: Map, compact: false },
-  { to: '/auth/citizen-login', label: 'Citizen', icon: Users, compact: true },
+const FOOTER = [
+  ['/public-map', 'City map'], ['/about', 'How it works'], ['/support', 'Support'],
+  ['/trace', 'Watch the agents'], ['/auth/staff-login', 'City staff'],
 ];
 
-/**
- * Chrome for every unauthenticated page (landing, about, public map, support).
- *
- * Without this, a visitor who landed on /public-map had no logo, no links and
- * no way home except the browser back button. Auth screens opt out via
- * `hideNav` because they already own their own centred layout.
- */
-export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
+/** The bell, with how many updates a resident has not read. */
+const Updates: React.FC = () => {
   const { pathname } = useLocation();
-  const hideNav = pathname.startsWith('/auth/');
-  // The home page opens with a full-screen story that carries its own menu.
-  const isHome = pathname === '/';
-  // A signed-in visitor gets a way back to their own pages, not a login link.
-  const { user } = useAuth();
-  const nav = user ? NAV.filter(n => n.to !== '/auth/citizen-login') : NAV;
+  const [unread, setUnread] = useState(0);
 
-  if (hideNav) {
-    return <div className="min-h-screen bg-background text-foreground font-sans">{children}</div>;
-  }
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      if (document.hidden) return;
+      apiFetch('/api/notifications')
+        .then(res => (res.ok ? res.json() : []))
+        .then((rows: { read?: boolean }[]) => { if (!cancelled) setUnread(rows.filter(r => !r.read).length); })
+        .catch(() => { /* the count is extra; the page itself says when it cannot load */ });
+    };
+    load();
+    const id = setInterval(load, 60000);
+    window.addEventListener('updates-read', load);
+    return () => { cancelled = true; clearInterval(id); window.removeEventListener('updates-read', load); };
+  }, []);
 
   return (
-    <div className="min-h-screen bg-background text-foreground font-sans flex flex-col">
-      {/* Skip link: rendered here for public pages. App.tsx owns the skip link
-          for the authenticated shell, so only one exists per route. */}
-      {!isHome && (
-      <>
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-brand-lime focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-background"
-      >
-        Skip to content
-      </a>
+    <Link
+      to="/citizen/notifications"
+      aria-current={pathname === '/citizen/notifications' ? 'page' : undefined}
+      aria-label={unread ? `Updates, ${unread} not read` : 'Updates'}
+      className="relative grid h-11 w-11 place-items-center rounded-full transition-colors hover:bg-sage/30 aria-[current=page]:bg-sage/40"
+    >
+      <Bell size={21} aria-hidden="true" />
+      {unread > 0 && (
+        <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-pink px-1 text-xs font-semibold leading-none">
+          {unread > 99 ? '99+' : unread}
+        </span>
+      )}
+    </Link>
+  );
+};
 
-      <header className="sticky top-0 z-30 border-b border-border-default bg-background/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Link
-            to="/"
-            className="flex shrink-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime"
-            aria-label="UrbanPulse AI home"
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-lime text-base font-bold text-background">
-              U
-            </div>
-            <span className="hidden font-serif text-lg font-bold italic tracking-tight sm:inline">
-              UrbanPulse <span className="text-brand-lime">AI</span>
-            </span>
-          </Link>
+/** The bar and footer around every page a visitor or a resident sees, except the home page. */
+export const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { pathname } = useLocation();
+  const { user, role } = useAuth();
 
-          <nav aria-label="Main" className="flex items-center gap-1">
-            {nav.map(({ to, label, icon: Icon, compact }) => {
-              const active = to === '/' ? pathname === '/' : pathname.startsWith(to);
+  const links = siteLinks(role);
+  const resident = role === 'citizen';
+  return (
+    <div className="flex min-h-screen flex-col">
+      <a href="#main-content" className="btn btn-main sr-only z-[60] focus:not-sr-only focus:!fixed focus:left-4 focus:top-4">Skip to content</a>
+      <header className="sticky top-0 z-40 bg-paper/95 backdrop-blur-sm">
+        <div className="mx-auto grid h-[76px] max-w-[1360px] grid-cols-[1fr_auto] items-center gap-6 px-5 md:px-10 lg:grid-cols-[1fr_auto_1fr]">
+          <Logo />
+          <nav aria-label="Main" className="hidden items-center gap-9 lg:flex">
+            {links.map(({ label, path }) => {
+              const current = isCurrent(path, pathname);
               return (
-                <Link
-                  key={to}
-                  to={to}
-                  aria-current={active ? 'page' : undefined}
-                  // The visible label is hidden on small screens, so the link
-                  // would otherwise be announced as an unlabelled control.
-                  aria-label={label}
-                  className={`inline-flex h-11 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime md:px-3 ${
-                    compact ? 'hidden md:inline-flex' : ''
-                  } ${
-                    active
-                      ? 'bg-brand-soft text-brand-lime'
-                      : 'text-text-secondary hover:bg-surface-card hover:text-text-primary'
-                  }`}
-                >
-                  <Icon size={15} aria-hidden="true" />
-                  <span className="hidden sm:inline">{label}</span>
+                <Link key={path} to={path} aria-current={current ? 'page' : undefined} className={`relative py-2 ${current ? 'font-semibold' : 'text-muted hover:text-ink'}`}>
+                  {label}
+                  {/* You are here: the same pink dot that leads through the front page. */}
+                  {current && <motion.span layoutId="site-here" className="absolute -bottom-1 left-1/2 -ml-1 h-2 w-2 rounded-full bg-pink" />}
                 </Link>
               );
             })}
-            <Link
-              to={user ? '/auth/post-login' : '/auth/staff-login'}
-              className="ml-1 inline-flex h-11 items-center gap-1.5 rounded-md bg-brand-lime px-3.5 text-sm font-semibold text-background transition-colors hover:bg-brand-lime-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            >
-              {user ? 'My dashboard' : 'Staff login'}
-              <ArrowRight size={14} aria-hidden="true" />
-            </Link>
           </nav>
+          <div className="flex items-center justify-end gap-3 md:gap-5">
+            {resident && <Updates />}
+            {!user && <Link to="/auth/citizen-login" className="link decoration-transparent">Sign in</Link>}
+            {user && !resident && <Link to="/auth/post-login" className="link">My dashboard</Link>}
+            {(!user || resident) && pathname !== '/citizen/report' && (
+              <Link to="/citizen/report" className="btn btn-main hidden sm:inline-flex">Report a problem</Link>
+            )}
+            {user && <AccountMenu />}
+          </div>
         </div>
+        <nav aria-label="Main, small screens" className="flex gap-6 overflow-x-auto px-5 pb-3 lg:hidden">
+          {links.map(({ label, path }) => (
+            <Link key={path} to={path} aria-current={isCurrent(path, pathname) ? 'page' : undefined} className="whitespace-nowrap text-muted aria-[current=page]:font-semibold aria-[current=page]:text-ink">{label}</Link>
+          ))}
+        </nav>
       </header>
-      </>
-      )}
 
-      <main id="main-content" className="flex-1">
-        {children}
-      </main>
+      {user && <CommandPalette items={[...links, ...accountLinks(role)]} />}
+      <main id="main-content" className="flex-1">{children}</main>
 
-      <footer className="border-t border-border-default px-6 py-6">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 text-[11px] font-mono text-text-quaternary sm:flex-row">
-          <span>© {new Date().getFullYear()} UrbanPulse AI. Built for Indian municipal infrastructure.</span>
-          <nav aria-label="Footer" className="flex items-center gap-4">
-            <Link to="/about" className="rounded hover:text-brand-lime">About</Link>
-            <Link to="/support" className="rounded hover:text-brand-lime">Support</Link>
-            <Link to="/auth/staff-login" className="rounded hover:text-brand-lime">Staff</Link>
+      <footer className="on-forest bg-ink text-paper">
+        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-6 px-5 py-10 md:px-10">
+          <Logo />
+          <nav aria-label="Footer" className="flex flex-wrap gap-x-9 gap-y-3">
+            {FOOTER.map(([to, label]) => <Link key={to} to={to} className="underline-offset-4 hover:underline">{label}</Link>)}
           </nav>
         </div>
       </footer>

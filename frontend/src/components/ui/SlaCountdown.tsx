@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 export type SlaTone = 'on-track' | 'at-risk' | 'overdue' | 'met' | 'unknown';
 
@@ -15,7 +14,7 @@ export interface SlaCountdownProps {
 }
 
 /**
- * Renders an expected-resolution deadline with live colour-coded urgency:
+ * Renders an expected-resolution deadline with live urgency:
  *  - on-track: > 25% of the budget remains
  *  - at-risk:  <= 25% remains, or <= 6h remain on a multi-day SLA
  *  - overdue:  deadline is in the past
@@ -44,48 +43,20 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({
   const tone = computeTone(expectedResolutionAt, status, current);
   const remaining = expectedResolutionAt ? remainingLabel(expectedResolutionAt, current) : '';
 
-  if (tone === 'unknown') {
-    return variant === 'full' ? (
-      <div className="text-[10px] font-mono uppercase tracking-wider text-text-quaternary flex items-center gap-1">
-        <Clock size={11} /> No SLA set
-      </div>
-    ) : null;
-  }
-
-  if (tone === 'met') {
-    return (
-      <div className={`inline-flex items-center gap-1 font-mono ${variant === 'full' ? 'text-xs' : 'text-[10px]'} text-status-resolved`}>
-        <CheckCircle2 size={variant === 'full' ? 12 : 10} />
-        <span>Resolved</span>
-      </div>
-    );
-  }
-
-  const styles = TONE_STYLES[tone];
-  const Icon = tone === 'overdue' ? AlertTriangle : Clock;
+  if (tone === 'unknown') return variant === 'full' ? <span className="text-muted">No deadline set</span> : null;
+  if (tone === 'met') return <span className="font-semibold text-forest">Fixed</span>;
 
   return (
-    <div
+    <span
       role="status"
       aria-live="polite"
       data-testid="sla-countdown"
       data-tone={tone}
-      className={`inline-flex items-center gap-1 font-mono ${variant === 'full' ? 'text-xs' : 'text-[10px]'} ${styles.text}`}
+      className={`whitespace-nowrap tnum ${tone === 'overdue' ? 'marked' : tone === 'at-risk' ? 'font-semibold' : 'text-muted'} ${variant === 'full' ? '' : 'text-sm'}`}
     >
-      <Icon size={variant === 'full' ? 12 : 10} />
-      {tone === 'overdue' ? (
-        <span>Overdue by {remaining}</span>
-      ) : (
-        <span>Due in {remaining}</span>
-      )}
-    </div>
+      {tone === 'overdue' ? `Late by ${remaining}` : `Due in ${remaining}`}
+    </span>
   );
-};
-
-const TONE_STYLES: Record<Exclude<SlaTone, 'unknown' | 'met'>, { text: string }> = {
-  'on-track': { text: 'text-text-tertiary' },
-  'at-risk': { text: 'text-status-progress' },
-  'overdue': { text: 'text-status-escalated' },
 };
 
 export function computeTone(

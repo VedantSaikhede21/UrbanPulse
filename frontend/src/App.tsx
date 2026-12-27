@@ -1,14 +1,14 @@
-import React, { Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, matchPath } from 'react-router-dom';
+import React, { Suspense, lazy, useLayoutEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion, MotionConfig } from 'framer-motion';
 import { RoleLayout } from './components/layout/RoleLayout';
-import { PublicLayout } from './components/layout/PublicLayout';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
 import type { UserRole } from './lib/auth';
 import { ToastProvider } from './components/ui/Toast';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
 import { pageTransition, reducedPageTransition } from './lib/motion';
+import { Spinner } from './components/ui/kit';
 import { KeyboardShortcutsHelp } from './components/ui/KeyboardShortcutsHelp';
 import NotFound from './pages/shared/NotFound';
 
@@ -48,19 +48,14 @@ const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'));
 const Settings = lazy(() => import('./pages/shared/Settings').then(m => ({ default: m.Settings })));
 const Support = lazy(() => import('./pages/shared/Support').then(m => ({ default: m.Support })));
 
-const fallback = (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-    <div className="w-8 h-8 rounded-full border-2 border-brand-lime/30 border-t-brand-lime animate-spin" />
-    <p className="text-xs text-gray-500 font-mono animate-pulse">Loading...</p>
-  </div>
-);
+const fallback = <Spinner />;
 
 const EVERYONE: UserRole[] = ['citizen', 'officer', 'dept_head', 'admin', 'super_admin'];
 const STAFF: UserRole[] = ['officer', 'dept_head', 'admin', 'super_admin'];
 const HEADS: UserRole[] = ['dept_head', 'admin', 'super_admin'];
 const MANAGERS: UserRole[] = ['admin', 'super_admin'];
 
-/** Pages that need sign-in, rendered inside the RoleLayout shell. */
+/** Pages that need sign-in, rendered inside RoleLayout. */
 const APP_ROUTES: [path: string, allow: UserRole[], page: React.ReactElement][] = [
   ['/citizen', ['citizen'], <CitizenDashboard />],
   ['/citizen/dashboard', ['citizen'], <CitizenDashboard />],
@@ -83,6 +78,7 @@ const APP_ROUTES: [path: string, allow: UserRole[], page: React.ReactElement][] 
   ['/super-admin/routing', ['super_admin'], <RoutingConfig />],
   ['/super-admin/audit', ['super_admin'], <AuditLog />],
   ['/super-admin/monitoring', ['super_admin'], <AgentMonitoring />],
+  ['/citizen/processing/:ticketId', EVERYONE, <ProcessingPage />],
   ['/settings', EVERYONE, <Settings />],
 ];
 
@@ -100,7 +96,7 @@ const App: React.FC = () => {
             <KeyboardShortcutsHelp />
             <ErrorBoundary>
               <Suspense fallback={fallback}>
-                <PublicRoutes />
+                <Pages />
               </Suspense>
             </ErrorBoundary>
           </Router>
@@ -110,70 +106,52 @@ const App: React.FC = () => {
   );
 };
 
-function PublicRoutes() {
+/** Pages anyone can open. The sign-in pages bring their own frame. */
+const OPEN_ROUTES: [path: string, page: React.ReactElement][] = [
+  ['/', <Landing />],
+  ['/about', <About />],
+  ['/public-map', <PublicMap />],
+  ['/support', <Support />],
+  ['/trace', <LiveAgentTrace />],
+  ['/shared/trace/:ticketId', <LiveAgentTrace />],
+  ['/auth/citizen-login', <GuestOnly><CitizenLogin /></GuestOnly>],
+  ['/auth/staff-login', <GuestOnly><StaffLogin /></GuestOnly>],
+  ['/auth/sign-up', <GuestOnly><SignUp /></GuestOnly>],
+  ['/auth/staff-access', <StaffAccess />],
+  ['/auth/staff-register', <StaffRegister />],
+  ['/auth/forgot-password', <ForgotPassword />],
+  ['/auth/reset-password', <ResetPassword />],
+  ['/auth/post-login', <PostLogin />],
+];
+
+function Pages() {
   const location = useLocation();
-  const prefersReducedMotion = useReducedMotion();
-  const transition = prefersReducedMotion ? reducedPageTransition : pageTransition;
+  const { pathname } = location;
+  const transition = useReducedMotion() ? reducedPageTransition : pageTransition;
 
-  const { user } = useAuth();
+  // The window keeps its scroll position between pages unless told otherwise.
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [pathname]);
 
-  // Everything else, unknown addresses included, gets the public shell. The
-  // trace pages are public too, but keep the sidebar for someone signed in.
-  const isTrace = location.pathname === '/trace' || location.pathname.startsWith('/shared/trace/');
-  const isAppRoute =
-    location.pathname === '/admin' ||
-    APP_ROUTES.some(([path]) => matchPath(path, location.pathname)) ||
-    (isTrace && !!user);
-  const isPublicRoute = !isAppRoute;
-
-  if (isPublicRoute) {
-    return (
-      <AnimatePresence mode="wait">
-        <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={location.pathname}>
-          <PublicLayout>
-            <Routes location={location} key={location.pathname}>
-              <Route path="/" element={<Landing />} />
-              <Route path="/about" element={<About />} />
-              <Route path="/public-map" element={<PublicMap />} />
-              <Route path="/auth/citizen-login" element={<GuestOnly><CitizenLogin /></GuestOnly>} />
-              <Route path="/auth/staff-login" element={<GuestOnly><StaffLogin /></GuestOnly>} />
-              <Route path="/auth/sign-up" element={<GuestOnly><SignUp /></GuestOnly>} />
-              <Route path="/auth/staff-access" element={<StaffAccess />} />
-              <Route path="/auth/staff-register" element={<StaffRegister />} />
-              <Route path="/auth/forgot-password" element={<ForgotPassword />} />
-              <Route path="/auth/reset-password" element={<ResetPassword />} />
-              <Route path="/auth/post-login" element={<PostLogin />} />
-              <Route path="/citizen/processing/:ticketId" element={<RoleGuard allow={EVERYONE}><ProcessingPage /></RoleGuard>} />
-              <Route path="/trace" element={<LiveAgentTrace />} />
-              <Route path="/shared/trace/:ticketId" element={<LiveAgentTrace />} />
-              <Route path="/support" element={<Support />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </PublicLayout>
-        </motion.div>
-      </AnimatePresence>
-    );
-  }
-
-  return (
-    <RoleLayout>
-      <AnimatePresence mode="wait">
-        <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={location.pathname}>
-          <Suspense fallback={fallback}>
-            <Routes location={location} key={location.pathname}>
-              {APP_ROUTES.map(([path, allow, page]) => (
-                <Route key={path} path={path} element={<RoleGuard allow={allow}>{page}</RoleGuard>} />
-              ))}
-              <Route path="/admin" element={<Navigate to="/admin/city-analytics" replace />} />
-              <Route path="/trace" element={<LiveAgentTrace />} />
-              <Route path="/shared/trace/:ticketId" element={<LiveAgentTrace />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </Suspense>
-        </motion.div>
-      </AnimatePresence>
-    </RoleLayout>
+  const page = (
+    <AnimatePresence mode="wait">
+      <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={pathname}>
+        <Suspense fallback={fallback}>
+          <Routes location={location}>
+            {OPEN_ROUTES.map(([path, element]) => <Route key={path} path={path} element={element} />)}
+            {APP_ROUTES.map(([path, allow, element]) => (
+              <Route key={path} path={path} element={<RoleGuard allow={allow}>{element}</RoleGuard>} />
+            ))}
+            <Route path="/admin" element={<Navigate to="/admin/city-analytics" replace />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Suspense>
+      </motion.div>
+    </AnimatePresence>
   );
+
+  // The home page and the sign-in pages have their own frame.
+  if (pathname === '/' || pathname.startsWith('/auth/')) return <main id="main-content">{page}</main>;
+  return <RoleLayout>{page}</RoleLayout>;
 }
 
 export default App;

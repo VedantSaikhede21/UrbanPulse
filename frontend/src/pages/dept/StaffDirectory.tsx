@@ -1,8 +1,9 @@
 /** Officers and staff requests: the roster, and the actions an admin has over it. */
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, UserPlus } from 'lucide-react';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
+import { SearchBox } from '../../components/ui/SearchBox';
+import { SkeletonRows } from '../../components/ui/Skeleton';
 import { Table, type Column } from '../../components/ui/Table';
 import { useToast } from '../../components/ui/Toast';
 import {
@@ -10,7 +11,7 @@ import {
   type Me, type Routing, type StaffTicket,
 } from '../../lib/staff';
 import type { Officer } from '../../lib/types';
-import { LoadError, Modal, Spinner, fieldClass, plainButton, primaryButton } from './ui';
+import { LoadError, Modal, Notice, RefreshError, Section, fieldClass, plainButton, primaryButton } from '../../components/ui/kit';
 
 interface StaffRequest {
   id: string;
@@ -55,8 +56,8 @@ export const StaffDirectory: React.FC = () => {
     return { me, officers: ownOfficers(officers, me), tickets, routing, requests };
   });
 
-  if (loading) return <Spinner label="Loading officers" />;
-  if (!data) return <LoadError title="Failed to load officer data" message={error!} onRetry={reload} />;
+  if (loading) return <SkeletonRows rows={8} className="h-14" />;
+  if (!data) return <LoadError title="The team did not load" message={error!} onRetry={reload} />;
 
   const { me, officers, tickets, routing, requests } = data;
   const manage = isManager(me.role);
@@ -119,14 +120,14 @@ export const StaffDirectory: React.FC = () => {
   const rows = officers.filter(o => `${o.name} ${o.department} ${ROLE_LABELS[o.role]} ${o.id}`.toLowerCase().includes(needle));
 
   const columns: Column<Officer>[] = [
-    { key: 'name', header: 'Name', sortable: true, sortValue: o => o.name, accessor: o => <span className="font-medium">{o.name}{o.id === me.id && ' (you)'}</span> },
+    { key: 'name', header: 'Name', sortable: true, sortValue: o => o.name, accessor: o => <span className="font-semibold">{o.name}{o.id === me.id && ' (you)'}</span> },
     { key: 'role', header: 'Role', sortable: true, sortValue: o => ROLE_LABELS[o.role], accessor: o => ROLE_LABELS[o.role] ?? o.role },
     { key: 'department', header: 'Department', sortable: true, sortValue: o => o.department, accessor: o => o.department },
-    { key: 'open', header: 'Open tickets', sortable: true, align: 'right', sortValue: o => load(o.id).open, accessor: o => load(o.id).open },
-    { key: 'total', header: 'All assigned', sortable: true, align: 'right', sortValue: o => load(o.id).total, accessor: o => load(o.id).total },
+    { key: 'open', header: 'Open now', sortable: true, align: 'right', sortValue: o => load(o.id).open, accessor: o => load(o.id).open },
+    { key: 'total', header: 'Ever assigned', sortable: true, align: 'right', sortValue: o => load(o.id).total, accessor: o => load(o.id).total },
     {
       key: 'active', header: 'Access', sortable: true, sortValue: o => (o.is_active ? 'Active' : 'Inactive'),
-      accessor: o => <span className={o.is_active ? 'text-status-resolved' : 'text-status-escalated'}>{o.is_active ? 'Active' : 'Inactive'}</span>,
+      accessor: o => <span className={o.is_active ? '' : 'text-muted'}>{o.is_active ? 'Active' : 'Switched off'}</span>,
     },
     ...(manage ? [{
       key: 'actions', header: '', align: 'right' as const,
@@ -143,81 +144,76 @@ export const StaffDirectory: React.FC = () => {
     }] : []),
   ];
 
+  const waiting = requests?.list ?? [];
   return (
-    <div className="space-y-6">
-      {error && <p role="alert" className="text-xs text-status-escalated">Refresh failed: {error}</p>}
+    <div className="space-y-12">
+      <RefreshError error={error} onRetry={reload} />
+      {requests?.error && <Notice role="alert" title="Staff requests did not load">{requests.error}</Notice>}
 
-      {requests && (
-        <section aria-label="Staff requests" className="space-y-3">
-          <h2 className="text-sm font-semibold">Staff requests waiting ({requests.list.length})</h2>
-          {requests.error && <p role="alert" className="text-xs text-status-progress">Requests could not be loaded. {requests.error}</p>}
-          {!requests.error && requests.list.length === 0 && <p className="text-xs text-text-tertiary">Nobody is waiting for approval.</p>}
-          {requests.list.map(r => (
-            <div key={r.id} className="flex items-center justify-between gap-4 bg-panel-card border border-status-progress/30 rounded-lg p-4">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">{r.name} <span className="font-normal text-text-tertiary">{r.email}</span></p>
-                <p className="text-xs text-text-secondary">{r.department} · asked {formatDateTime(r.created_at)}</p>
-                {r.reason && <p className="text-xs text-text-tertiary">{r.reason}</p>}
-              </div>
-              <div className="flex gap-2 shrink-0">
-                <button type="button" className={primaryButton} onClick={() => startApprove(r)} aria-label={`Approve ${r.name}`}>Approve</button>
-                <button type="button" className={plainButton} onClick={() => setRejecting(r)} aria-label={`Reject ${r.name}`}>Reject</button>
-              </div>
-            </div>
-          ))}
-        </section>
+      {waiting.length > 0 && (
+        <Section title={waiting.length === 1 ? 'One person is asking for access' : `${waiting.length} people are asking for access`}>
+          <ul className="divide-y divide-line border-t-[1.5px] border-sage">
+            {waiting.map(r => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div className="min-w-0">
+                  <p className="font-semibold">{r.name} <span className="font-normal text-muted">{r.email}</span></p>
+                  <p className="text-sm text-muted">{r.department}, asked {formatDateTime(r.created_at)}</p>
+                  {r.reason && <p className="mt-1">{r.reason}</p>}
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" className={`${plainButton} btn-dark`} onClick={() => startApprove(r)} aria-label={`Approve ${r.name}`}>Approve</button>
+                  <button type="button" className={plainButton} onClick={() => setRejecting(r)} aria-label={`Reject ${r.name}`}>Reject</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
 
-      <section aria-label="Officers" className="space-y-3">
-        <div className="flex gap-3">
-          <div className="relative flex-1">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
-            <input data-search-input type="search" aria-label="Search staff" placeholder="Search by name, department, role or login ID"
-              value={search} onChange={e => setSearch(e.target.value)} className={`${fieldClass} pl-9`} />
-          </div>
-          {manage && (
-            <button type="button" className={primaryButton} onClick={startCreate}><UserPlus size={14} /> Add officer</button>
-          )}
+      <section aria-label="Staff">
+        <div className="mb-5 flex flex-wrap gap-3">
+          <SearchBox label="Search staff" placeholder="Search by name, department, role or login ID" value={search} onChange={setSearch} />
+          {manage && <button type="button" className={primaryButton} onClick={startCreate}>Add a person</button>}
         </div>
-        <div className="bg-panel-card border border-panel-border rounded-lg overflow-hidden">
-          <Table columns={columns} data={rows} keyAccessor={o => o.id} pageSize={15}
-            emptyState={{ title: officers.length ? 'No one matches' : 'No officers yet', message: officers.length ? 'Change the search.' : 'Add an officer or approve a request.' }} />
-        </div>
-        {!manage && <p className="text-xs text-text-tertiary">Only a city admin can add or change staff accounts.</p>}
+        <Table columns={columns} data={rows} keyAccessor={o => o.id} pageSize={15}
+          emptyState={{ title: officers.length ? 'No one matches' : 'No officers yet', message: officers.length ? 'Change the search.' : 'Add a person or approve a request.' }} />
+        <p className="mt-4 text-sm text-muted">
+          {!manage ? 'Only a city admin can add or change staff accounts.' : !requests?.error && waiting.length === 0 && 'Nobody is waiting for approval.'}
+        </p>
       </section>
 
       {editing && (
         <Modal onClose={() => setEditing(null)}
-          title={editing.kind === 'create' ? 'Add officer' : editing.kind === 'edit' ? `Edit ${editing.officer.name}` : `Approve ${editing.request.name}`}>
+          title={editing.kind === 'create' ? 'Add a person' : editing.kind === 'edit' ? `Edit ${editing.officer.name}` : `Approve ${editing.request.name}`}>
           {editing.kind === 'create' && (
-            <p className="text-xs text-text-secondary">
-              Easiest way: ask the person to sign up on the <Link to="/auth/staff-register" className="text-brand-lime underline">staff registration page</Link>.
+            <p className="text-muted">
+              Easiest way: ask the person to sign up on the <Link to="/auth/staff-register" className="link text-ink">staff registration page</Link>.
               Their request appears here and approving it links their sign-in for you. Add someone by hand only if you have their login ID;
-              without it the record can receive tickets but nobody can sign in to it.
+              without it the record can receive reports but nobody can sign in to it.
             </p>
           )}
-          <form onSubmit={submit} className="space-y-3">
+          <form onSubmit={submit} className="space-y-5">
             {editing.kind !== 'approve' && (
-              <label className="block text-xs text-text-tertiary">Name
-                <input required maxLength={100} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={`${fieldClass} mt-1`} />
+              <label className="block font-semibold">Name
+                <input required maxLength={100} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={`${fieldClass} mt-1.5 font-normal`} />
               </label>
             )}
-            <label className="block text-xs text-text-tertiary">Role
-              <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className={`${fieldClass} mt-1`}
+            <label className="block font-semibold">Role
+              <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className={`${fieldClass} mt-1.5 font-normal`}
                 disabled={editing.kind === 'edit' && (editing.officer.id === me.id || !roles.includes(editing.officer.role))}>
                 {[...new Set([...roles, form.role])].map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
               </select>
             </label>
-            <label className="block text-xs text-text-tertiary">Department
-              <select required value={form.department} onChange={e => setForm({ ...form, department: e.target.value })} className={`${fieldClass} mt-1`}>
+            <label className="block font-semibold">Department
+              <select required value={form.department} onChange={e => setForm({ ...form, department: e.target.value })} className={`${fieldClass} mt-1.5 font-normal`}>
                 {[...new Set([...departments, form.department])].filter(Boolean).map(d => <option key={d} value={d}>{d}</option>)}
               </select>
             </label>
             {editing.kind === 'create' && (
-              <label className="block text-xs text-text-tertiary">Login ID (optional)
+              <label className="block font-semibold">Login ID (optional)
                 <input value={form.user_id} onChange={e => setForm({ ...form, user_id: e.target.value })}
                   pattern="\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*"
-                  title="A 36 character ID such as 123e4567-e89b-12d3-a456-426614174000" className={`${fieldClass} mt-1 font-mono`} />
+                  title="A 36 character ID such as 123e4567-e89b-12d3-a456-426614174000" className={`${fieldClass} mt-1.5 font-normal`} />
               </label>
             )}
             <button type="submit" disabled={busy} className={`${primaryButton} w-full`}>
@@ -236,8 +232,8 @@ export const StaffDirectory: React.FC = () => {
         variant={toggling?.is_active ? 'danger' : 'info'}
         title={toggling?.is_active ? `Deactivate ${toggling.name}?` : `Activate ${toggling?.name}?`}
         description={toggling?.is_active
-          ? `They lose staff access and cannot be given tickets. ${load(toggling.id).open} open ticket(s) stay in their name until you reassign them.`
-          : 'They get their staff access back and can be given tickets.'}
+          ? `They lose staff access and cannot be given reports. Open reports in their name, ${load(toggling.id).open} right now, stay there until you reassign them.`
+          : 'They get their staff access back and can be given reports.'}
         confirmLabel={toggling?.is_active ? 'Deactivate' : 'Activate'}
       />
       <ConfirmModal
