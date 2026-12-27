@@ -29,6 +29,8 @@ export interface Ticket {
   // Surfaced on internal dashboards so officers can prioritise tickets
   // approaching breach. Nullable for legacy rows pre-Phase-4 SLA work.
   expected_resolution_at?: string | null;
+  // Set once the ticket passed its deadline and was escalated.
+  escalated_at?: string | null;
 }
 
 export interface Ward {

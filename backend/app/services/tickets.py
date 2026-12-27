@@ -95,6 +95,9 @@ def serialize_ticket(t: Ticket) -> dict:
             if getattr(t, "expected_resolution_at", None)
             else None
         ),
+        "escalated_at": (
+            t.escalated_at.isoformat() if getattr(t, "escalated_at", None) else None
+        ),
     }
 
 
