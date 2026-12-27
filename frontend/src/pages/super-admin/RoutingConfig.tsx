@@ -1,139 +1,158 @@
-import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle, GitBranch, Route, Navigation, Droplets, Trash2,
-  Lightbulb, VolumeX, PaintBucket, Trees,
-} from 'lucide-react';
-import { Badge } from '../../components/ui/Badge';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import { EmptyState } from '../../components/ui/EmptyState';
-import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
+import React, { useState } from 'react';
+import { Droplets, Lightbulb, AlertTriangle, Navigation, Route, Trash2, type LucideIcon } from 'lucide-react';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
-import type { LucideIcon } from 'lucide-react';
+import { useToast } from '../../components/ui/Toast';
+import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { apiJson, useLoad, type Routing } from '../../lib/staff';
+import { LoadError, Spinner, fieldClass, plainButton, primaryButton } from '../dept/ui';
 
-interface RoutingRule {
-  category: string;
-  department: string;
-  priority: string;
-  description: string;
-  icon: LucideIcon;
+interface Sla {
+  minutes_by_category: Record<string, number>;
+  default_minutes: number;
 }
 
-const ROUTING_RULES: RoutingRule[] = [
-  { category: 'Roads & Potholes', department: 'Roads Dept', priority: 'medium', description: 'Pothole reports, road damage, sidewalk cracks', icon: Navigation },
-  { category: 'Water Leak', department: 'Water Dept', priority: 'high', description: 'Burst pipes, leaking hydrants, water main breaks', icon: Droplets },
-  { category: 'Garbage & Sanitation', department: 'Sanitation Dept', priority: 'medium', description: 'Missed pickup, illegal dumping, bin requests', icon: Trash2 },
-  { category: 'Streetlight & Electrical', department: 'Electrical Dept', priority: 'medium', description: 'Broken streetlights, exposed wiring, pole damage', icon: Lightbulb },
-  { category: 'Signage & Hazards', department: 'Roads Dept', priority: 'high', description: 'Missing signs, fallen trees, road obstructions', icon: AlertTriangle },
-  { category: 'Noise Complaint', department: 'Police Dept', priority: 'low', description: 'Excessive noise, construction hours, parties', icon: VolumeX },
-  { category: 'Graffiti & Vandalism', department: 'Sanitation Dept', priority: 'low', description: 'Graffiti removal, property defacement', icon: PaintBucket },
-  { category: 'Parks & Recreation', department: 'Parks Dept', priority: 'low', description: 'Playground damage, overgrown trails, bench repair', icon: Trees },
-];
+const CATEGORY_INFO: Record<string, { icon: LucideIcon; description: string }> = {
+  'Roads & Potholes': { icon: Navigation, description: 'Potholes, road damage, broken pavements' },
+  'Water Leak': { icon: Droplets, description: 'Burst pipes, leaking hydrants, water main breaks' },
+  'Garbage & Sanitation': { icon: Trash2, description: 'Missed pickup, illegal dumping, overflowing bins' },
+  'Streetlight & Electrical': { icon: Lightbulb, description: 'Broken streetlights, exposed wiring, pole damage' },
+  'Signage & Hazards': { icon: AlertTriangle, description: 'Missing signs, fallen trees, road obstructions' },
+};
+
+const toHours = (minutes: number) => String(Math.round((minutes / 60) * 100) / 100);
+
+/** Which department takes each category, and how long it has. */
+export const RoutingEditor: React.FC = () => {
+  const { toast } = useToast();
+  // Only what the admin has typed; everything else comes from the server.
+  const [departments, setDepartments] = useState<Record<string, string>>({});
+  const [hours, setHours] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const { data, loading, reload } = useLoad(async () => {
+    const [routing, sla] = await Promise.all([
+      apiJson<Routing>('/api/routing').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
+      apiJson<Sla>('/api/sla').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
+    ]);
+    return { routing, sla };
+  });
+
+  if (loading || !data) return <Spinner label="Loading rules" />;
+  const routing = data.routing.value;
+  const sla = data.sla.value;
+  if (!routing && !sla) return <LoadError title="Failed to load the rules" message={data.routing.error || data.sla.error} onRetry={reload} />;
+
+  const categories = Object.keys(routing?.department_by_category ?? sla?.minutes_by_category ?? {});
+  const currentDept = (c: string) => routing?.department_by_category[c] ?? '';
+  const currentHours = (c: string) => toHours(sla?.minutes_by_category[c] ?? sla?.default_minutes ?? 0);
+
+  const deptChanges = Object.fromEntries(Object.entries(departments).filter(([c, d]) => d !== currentDept(c)));
+  const hourChanges = Object.entries(hours).filter(([c, h]) => h !== currentHours(c));
+  const invalid = hourChanges.filter(([, h]) => !(Number(h) * 60 >= 1 && Number(h) <= 720));
+  const dirty = Object.keys(deptChanges).length + hourChanges.length;
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dirty || invalid.length) return;
+    setSaving(true);
+    try {
+      if (Object.keys(deptChanges).length) {
+        await apiJson('/api/routing', { method: 'PUT', body: JSON.stringify({ department_by_category: deptChanges }) });
+        setDepartments({});
+      }
+      if (hourChanges.length && sla) {
+        // The server replaces the whole map, so send every category.
+        const minutes = { ...sla.minutes_by_category };
+        for (const [c, h] of hourChanges) minutes[c] = Math.round(Number(h) * 60);
+        await apiJson('/api/sla', { method: 'PUT', body: JSON.stringify({ minutes_by_category: minutes }) });
+        setHours({});
+      }
+      toast({ type: 'success', title: 'Rules saved', message: 'New reports follow them. Existing deadlines do not move.' });
+    } catch (err) {
+      toast({ type: 'error', title: 'Not saved', message: (err as Error).message });
+    } finally {
+      await reload();
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save} className="space-y-4">
+      {data.routing.error && <p role="alert" className="text-xs text-status-progress">Department rules are unavailable: {data.routing.error}</p>}
+      {data.sla.error && <p role="alert" className="text-xs text-status-progress">Deadlines are unavailable: {data.sla.error}</p>}
+      <div className="bg-panel-card border border-border-default rounded-lg overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border-default text-[10px] font-mono uppercase tracking-wider text-text-tertiary text-left">
+              <th className="px-5 py-3 font-medium">Category</th>
+              <th className="px-5 py-3 font-medium w-56">Department</th>
+              <th className="px-5 py-3 font-medium w-40">Deadline (hours)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {categories.map(category => {
+              const info = CATEGORY_INFO[category];
+              const Icon = info?.icon ?? Route;
+              return (
+                <tr key={category} className="border-b border-border-default/50">
+                  <td className="px-5 py-3">
+                    <div className="flex items-center gap-3">
+                      <Icon size={16} className="text-text-tertiary shrink-0" />
+                      <div>
+                        <p className="font-semibold">{category}</p>
+                        <p className="text-xs text-text-tertiary">{info?.description}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-5 py-3">
+                    {routing ? (
+                      <select aria-label={`Department for ${category}`} className={fieldClass}
+                        value={departments[category] ?? currentDept(category)}
+                        onChange={e => setDepartments({ ...departments, [category]: e.target.value })}>
+                        {[...new Set([...routing.departments, currentDept(category)])].map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                    ) : <span className="text-text-quaternary">Unavailable</span>}
+                  </td>
+                  <td className="px-5 py-3">
+                    {sla ? (
+                      <input type="number" aria-label={`Deadline in hours for ${category}`} className={fieldClass}
+                        min={0.25} max={720} step="any" required
+                        value={hours[category] ?? currentHours(category)}
+                        onChange={e => setHours({ ...hours, [category]: e.target.value })} />
+                    ) : <span className="text-text-quaternary">Unavailable</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center gap-3">
+        <button type="submit" className={primaryButton} disabled={!dirty || invalid.length > 0 || saving}>
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
+        <button type="button" className={plainButton} disabled={!dirty || saving} onClick={() => { setDepartments({}); setHours({}); }}>Undo</button>
+        <span className="text-xs text-text-tertiary">
+          {invalid.length ? 'Deadlines must be between a few minutes and 720 hours.' : dirty ? `${dirty} unsaved change${dirty === 1 ? '' : 's'}` : ''}
+          {!dirty && sla && ` A category with no deadline of its own gets ${toHours(sla.default_minutes)} hours.`}
+        </span>
+      </div>
+    </form>
+  );
+};
 
 export const RoutingConfig: React.FC = () => {
   useDocumentTitle('Routing Configuration');
   const breadcrumbs = useBreadcrumbs();
-  const [loading, setLoading] = useState(true);
-  const [error] = useState<string | null>(null);
-
-  useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 400);
-    return () => clearTimeout(t);
-  }, []);
-
-  if (error) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen">
-        <div className="flex flex-col items-center justify-center py-24">
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-status-escalated" />
-          </div>
-          <h2 className="text-base font-semibold mb-1.5">Failed to load routing config</h2>
-          <p className="text-sm text-text-tertiary max-w-xs mb-5">{error}</p>
-          <button type="button" className="focus-ring px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim">
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
-
       <Breadcrumbs items={breadcrumbs} />
       <div className="border-b border-border-default pb-6">
         <h1 className="text-2xl font-serif italic font-bold">Department Routing Rules</h1>
-        <p className="text-text-tertiary text-xs mt-1">
-          Category-to-department mapping rules, read live from the routing config.
-        </p>
+        <p className="text-text-tertiary text-xs mt-1">Which department takes each kind of report, and how long it has to fix it.</p>
       </div>
-
-      {loading ? (
-        <div role="status" aria-live="polite" className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {Array.from({ length: 4 }).map((_, i) => <SkeletonCard key={i} />)}
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="bg-panel-card border border-border-default p-5 rounded flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-text-tertiary block">Categories</span>
-                <span className="text-2xl font-serif italic font-bold block">{ROUTING_RULES.length}</span>
-              </div>
-              <div className="w-10 h-10 rounded bg-panel-bg flex items-center justify-center text-text-tertiary border border-border-default">
-                <GitBranch size={18} />
-              </div>
-            </div>
-            <div className="bg-panel-card border border-border-default p-5 rounded flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-text-tertiary block">Departments</span>
-                <span className="text-2xl font-serif italic font-bold block">{new Set(ROUTING_RULES.map(r => r.department)).size}</span>
-              </div>
-              <div className="w-10 h-10 rounded bg-panel-bg flex items-center justify-center text-text-tertiary border border-border-default">
-                <Route size={18} />
-              </div>
-            </div>
-          </div>
-
-          {ROUTING_RULES.length === 0 ? (
-            <div className="bg-panel-card border border-border-default rounded-lg">
-              <EmptyState
-                icon={Route}
-                title="No routing rules configured"
-                message="Department routing rules will appear here once the system is configured."
-              />
-            </div>
-          ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {ROUTING_RULES.map(rule => {
-              const Icon = rule.icon;
-              return (
-                <div key={rule.category} className="bg-panel-card border border-border-default rounded-lg p-5 space-y-3">
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded bg-panel-bg border border-border-default flex items-center justify-center text-text-tertiary shrink-0">
-                        <Icon size={16} />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-semibold">{rule.category}</h3>
-                        <p className="text-xs text-text-tertiary mt-0.5">{rule.description}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 text-xs pt-1">
-                    <span className="text-[10px] font-mono uppercase px-2 py-0.5 border rounded-full bg-brand-soft text-brand-lime border-brand-lime/20">
-                      {rule.department}
-                    </span>
-                    <Badge type="priority" value={rule.priority} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          )}
-        </>
-      )}
+      <RoutingEditor />
     </div>
   );
 };
