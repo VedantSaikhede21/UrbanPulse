@@ -763,6 +763,7 @@ async def process_ticket_sse(
                     if entry["id"] not in sent:
                         sent.add(entry["id"])
                         yield _sse({
+                            "id": entry["id"],
                             "agent": entry["agent"], "action": entry["action"],
                             "reasoning": entry["reasoning"], "node": entry["node"],
                             "status": "done",

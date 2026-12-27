@@ -2,17 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Activity, Sparkles, CheckCircle2, AlertCircle, Loader, Play, ClipboardPaste } from 'lucide-react';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiUrl } from '../../lib/api';
+import { useTriageStream } from '../../hooks/useTriageStream';
 import { useToast } from '../../components/ui/Toast';
-
-interface AgentStep {
-  agent: string;
-  action: string;
-  reasoning: string;
-  node: string;
-  status: 'running' | 'done' | 'error';
-  result?: Record<string, unknown>;
-}
 
 const AGENT_ICONS: Record<string, string> = {
   'CX Agent': '🌐',
@@ -38,82 +29,42 @@ export const LiveAgentTrace: React.FC = () => {
   const { ticketId: routeTicketId } = useParams<{ ticketId?: string }>();
   const [searchParams] = useSearchParams();
   const [ticketId, setTicketId] = useState(() => routeTicketId || searchParams.get('ticketId') || '');
-  const [steps, setSteps] = useState<AgentStep[]>([]);
-  const [running, setRunning] = useState(false);
-  const [done, setDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [finalResult, setFinalResult] = useState<Record<string, unknown> | null>(null);
+  // The ticket being followed; the input can be edited without disturbing it.
+  const [active, setActive] = useState<string | null>(() =>
+    routeTicketId && validateUUID(routeTicketId) ? routeTicketId : null,
+  );
+  const [run, setRun] = useState(0);
+  const { steps, phase, result: finalResult, error: streamError } = useTriageStream(active, run);
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [cleared, setCleared] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const esRef = useRef<EventSource | null>(null);
   const { toast } = useToast();
+  const running = phase === 'following';
+  const done = phase === 'done';
+  const error = inputError ?? (cleared ? null : streamError);
+  const shownSteps = cleared ? [] : steps;
 
   // Auto-scroll as steps arrive
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [steps]);
 
-  // Clean up EventSource on unmount
-  useEffect(() => {
-    return () => {
-      esRef.current?.close();
-    };
-  }, []);
-
   function startTrace() {
     const trimmedId = ticketId.trim();
     if (!trimmedId) return;
     if (!validateUUID(trimmedId)) {
-      setError('Invalid Ticket ID format. Please enter a valid UUID.');
+      setInputError('Invalid Ticket ID format. Please enter a valid UUID.');
       toast({ type: 'error', title: 'Invalid Ticket ID', message: 'Please enter a valid UUID format.' });
       return;
     }
-    setSteps([]);
-    setDone(false);
-    setError(null);
-    setFinalResult(null);
-    setRunning(true);
-
-    // Close any existing connection
-    esRef.current?.close();
-
-    const es = new EventSource(apiUrl(`/api/tickets/${trimmedId}/process`));
-    esRef.current = es;
-
-    es.onmessage = (event) => {
-      try {
-        const data: AgentStep = JSON.parse(event.data);
-
-        if (data.status === 'done' && data.node === 'END') {
-          setDone(true);
-          setRunning(false);
-          if (data.result) setFinalResult(data.result);
-          es.close();
-          return;
-        }
-
-        if (data.status === 'error') {
-          setError(data.reasoning);
-          setRunning(false);
-          es.close();
-          return;
-        }
-
-        setSteps(prev => [...prev, data]);
-      } catch {
-        // ignore parse errors
-      }
-    };
-
-    es.onerror = () => {
-      setError('Connection to pipeline lost. Make sure the backend is running on port 8000.');
-      setRunning(false);
-      es.close();
-    };
+    setInputError(null);
+    setCleared(false);
+    setActive(trimmedId);
+    setRun(r => r + 1);
   }
 
   function stopTrace() {
-    esRef.current?.close();
-    setRunning(false);
+    setActive(null);
   }
 
   function handlePaste() {
@@ -132,12 +83,9 @@ export const LiveAgentTrace: React.FC = () => {
 
   function clearTicketId() {
     setTicketId('');
-    setSteps([]);
-    setDone(false);
-    setError(null);
-    setFinalResult(null);
-    esRef.current?.close();
-    setRunning(false);
+    setInputError(null);
+    setCleared(true);
+    setActive(null);
   }
 
   return (
@@ -150,7 +98,7 @@ export const LiveAgentTrace: React.FC = () => {
           <h1 className="text-xl font-serif italic font-bold">Live Agent Trace Console</h1>
         </div>
         <p className="text-gray-500 text-xs">
-          Enter a Ticket ID to watch the 9-agent LangGraph pipeline process it in real time using Gemini 2.5 Flash.
+          Enter a Ticket ID to see what each agent decided. If the report is still being sorted, steps appear as they happen.
         </p>
       </div>
 
@@ -212,7 +160,7 @@ export const LiveAgentTrace: React.FC = () => {
       </div>
 
       {/* Pipeline Feed */}
-      {(steps.length > 0 || running) && (
+      {(shownSteps.length > 0 || running) && (
         <div className="bg-panel-card border border-panel-border rounded-lg overflow-hidden">
           {/* Header bar */}
           <div className="flex items-center gap-2 px-5 py-3 border-b border-panel-border bg-panel-bg">
@@ -221,20 +169,20 @@ export const LiveAgentTrace: React.FC = () => {
               {running ? 'Pipeline Running...' : done ? 'Pipeline Complete' : 'Stopped'}
             </span>
             <span className="ml-auto font-mono text-[10px] text-gray-600">
-              {steps.length} / 9 agents
+              {shownSteps.length} step{shownSteps.length !== 1 ? 's' : ''}
             </span>
           </div>
 
           {/* Steps */}
           <div className="p-5 space-y-4 max-h-[480px] overflow-y-auto">
-            {steps.map((step, i) => (
+            {shownSteps.map((step, i) => (
               <div key={i} className="flex gap-4 animate-fade-in">
                 {/* Icon column */}
                 <div className="flex flex-col items-center">
                   <div className="w-8 h-8 rounded-full bg-brand-soft border border-brand-lime/20 flex items-center justify-center text-base shrink-0">
                     {AGENT_ICONS[step.agent] || '🤖'}
                   </div>
-                  {i < steps.length - 1 && (
+                  {i < shownSteps.length - 1 && (
                     <div className="w-px flex-1 bg-panel-border/60 mt-2" />
                   )}
                 </div>
@@ -267,11 +215,11 @@ export const LiveAgentTrace: React.FC = () => {
       )}
 
       {/* Final Result Card */}
-      {done && finalResult && (
+      {done && !cleared && finalResult && (
         <div className="bg-brand-soft border border-brand-lime/20 rounded-lg p-5 space-y-3">
           <div className="flex items-center gap-2 text-brand-lime">
             <CheckCircle2 size={18} />
-            <span className="font-serif italic font-bold text-base">Pipeline Complete — Results Written to Supabase</span>
+            <span className="font-serif italic font-bold text-base">Triage result</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
             {[
@@ -298,7 +246,7 @@ export const LiveAgentTrace: React.FC = () => {
       )}
 
       {/* Empty state */}
-      {steps.length === 0 && !running && !error && (
+      {shownSteps.length === 0 && !running && !error && (
         <div className="border border-dashed border-panel-border/60 rounded-lg py-16 text-center text-gray-500">
           <Sparkles className="mx-auto mb-3 text-gray-700" size={28} />
           <p className="text-sm font-serif italic">Enter a ticket ID above to launch the AI pipeline</p>

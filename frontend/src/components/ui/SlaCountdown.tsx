@@ -56,7 +56,7 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({
     return (
       <div className={`inline-flex items-center gap-1 font-mono ${variant === 'full' ? 'text-xs' : 'text-[10px]'} text-status-resolved`}>
         <CheckCircle2 size={variant === 'full' ? 12 : 10} />
-        <span>Resolved within SLA</span>
+        <span>Resolved</span>
       </div>
     );
   }
