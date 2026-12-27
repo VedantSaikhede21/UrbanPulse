@@ -15,6 +15,7 @@ import pytest
 import structlog
 
 from app.agents import graph as agent_graph
+from app.config import settings
 
 
 class _FakeResponse:
@@ -80,7 +81,7 @@ def test_ask_gemini_logs_call(fake_gemini):
     recs = _gemini_calls(cap)
     assert recs, "expected a gemini_call log record"
     rec = recs[0]
-    assert rec["model"] == "gemini-2.5-flash"
+    assert rec["model"] == settings.GEMINI_MODEL
     assert rec["agent"] == "cx"
     assert rec["input_chars"] == len("hello")
     assert rec["input_images"] == 0
