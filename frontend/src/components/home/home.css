@@ -1,5 +1,5 @@
 /* The home page below the opening story. Names start with hm-; colors come from story.css. */
-.hm { background: var(--soft); color: var(--ink); font: 400 18px/1.4 'Anek Latin', system-ui, sans-serif; overflow-x: hidden; }
+.hm { background: var(--soft); color: var(--ink); font: 400 18px/1.4 'Anek Latin', system-ui, sans-serif; overflow-x: clip; }
 .hm h2, .hm h3, .hm dd:first-of-type, .hm-short {
   margin: 0; font-family: 'Gloock', Georgia, serif; font-weight: 400; letter-spacing: -0.012em; line-height: 1.02;
 }
@@ -132,6 +132,26 @@
 .hm-footer > span { font-size: 22px; font-weight: 600; }
 .hm-footer nav { display: flex; gap: 36px; }
 .hm-footer a:hover { text-decoration: underline; text-underline-offset: 6px; }
+
+/* ---------- parallax ----------
+   The three big pictures drift slower than the page and their titles a little
+   faster, so the pictures read as further away. Only with motion on, and only
+   where the browser can tie movement to the scroll. */
+@supports (animation-timeline: view()) {
+  @media (min-width: 901px) {
+    .full-motion .hm :is(.hm-street-pic, .hm-morning) { overflow: clip; }
+    .full-motion .hm :is(.hm-street-pic, .hm-morning) > img { animation: hm-far linear both; animation-timeline: view(); }
+    /* The switch rides along, so it stays on its lamp: 4.5vw is 8% of the picture's height. */
+    .full-motion .hm-street-pic { view-timeline-name: --street; }
+    .full-motion .hm-switch { left: 18.8%; top: 31.9%; animation: hm-far-switch linear both; animation-timeline: --street; }
+    .full-motion .hm .hm-air { animation: hm-far-city linear both; animation-timeline: view(); }
+    .full-motion .hm :is(.hm-street-pic, .hm-morning) > .hm-head { animation: hm-near linear both; animation-timeline: view(); }
+  }
+}
+@keyframes hm-far { from { translate: 0 -8%; scale: 1.17; } to { translate: 0 8%; scale: 1.17; } }
+@keyframes hm-far-city { to { translate: 0 90px; } }
+@keyframes hm-far-switch { from { translate: 0 -4.5vw; } to { translate: 0 4.5vw; } }
+@keyframes hm-near { from { translate: 0 60px; } to { translate: 0 -60px; } }
 
 @media (max-width: 1320px) {
   .hm-line li::before { left: 10px; }
