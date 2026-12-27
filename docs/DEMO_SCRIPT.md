@@ -11,12 +11,12 @@
 
 | Role | Account | What it sees |
 |------|---------|--------------|
-| Citizen | `barhatevinay7777@gmail.com` (Vijay Barhate) | Own tickets only (3 pre-loaded: reported / in_progress / verified — plus the live report) |
+| Citizen | `<citizen demo account>` (Vijay Barhate) | Own tickets only (3 pre-loaded: reported / in_progress / verified — plus the live report) |
 | Officer | `roads.officer@bbmp.gov.in` | All open tickets (16 reported + 3 in_progress + 1 assigned = 20; officer queue = reported + assigned + in_progress) |
 
 - Both are real Supabase Auth users. **Confirm passwords before the demo.**
 - Applied: 3 pre-loaded tickets exist for the citizen UUID
-  `328f9669-7e4c-4dcf-a2b7-22fd6d0a4b68` (reported / in_progress /
+  `<citizen id>` (reported / in_progress /
   verified) so the dashboard/notifications have history at demo start.
   The live-create flow also works.
 - Internet is required: Google login (Supabase), map tiles (CARTO/OSM),
