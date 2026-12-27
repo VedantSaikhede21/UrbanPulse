@@ -1,0 +1,13 @@
+/* The next page opens as a circle from the click. --page-r is animated in usePageChange.ts. */
+@property --page-r { syntax: '<length>'; inherits: true; initial-value: 0px; }
+
+/* Seen only in the gap between the two pages: the pink edge. */
+::view-transition { background: #f2709c; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) {
+  mask-image: radial-gradient(circle at var(--page-x) var(--page-y), transparent calc(var(--page-r) + 9px), #000 calc(var(--page-r) + 10px));
+}
+::view-transition-new(root) { clip-path: circle(var(--page-r) at var(--page-x) var(--page-y)); }
+/* The browser drops both pictures once nothing moves on them, so this keeps them for the whole opening. */
+::view-transition-group(root) { animation: page-hold 0.75s; }
+@keyframes page-hold { from { opacity: 1; } }

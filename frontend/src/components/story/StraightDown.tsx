@@ -4,19 +4,13 @@ import { useAuth } from '../../context/AuthContext';
 import { CHECKS } from './checks';
 import { CHAPTERS, TIDE_BANDS, startStory } from './engine';
 import { BRANCHES, LAMPS, PIPE } from './math';
+import { MOTION_KEY, wantsMotion } from '../../lib/motion';
 import './story.css';
 
-const MOTION_KEY = 'up:story-motion';
 const SMALL_SCREEN = '(max-width: 900px)';
 const REPORT_PATH = '/citizen/report';
 
-/** The visitor's own choice wins; otherwise follow the computer's setting. */
-function startsMoving() {
-  if (window.matchMedia(SMALL_SCREEN).matches) return false;
-  const chosen = localStorage.getItem(MOTION_KEY);
-  if (chosen) return chosen === 'on';
-  return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
+const startsMoving = () => !window.matchMedia(SMALL_SCREEN).matches && wantsMotion();
 
 const Logo = () => (
   <Link className="sd-logo" to="/" onClick={() => window.scrollTo({ top: 0 })}>

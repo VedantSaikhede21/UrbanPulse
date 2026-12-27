@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useLayoutEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion, MotionConfig } from 'framer-motion';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { motion, useReducedMotion, MotionConfig } from 'framer-motion';
 import { RoleLayout } from './components/layout/RoleLayout';
 import { AuthProvider } from './context/AuthContext';
 import type { UserRole } from './lib/auth';
@@ -9,6 +9,7 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
 import { pageTransition, reducedPageTransition } from './lib/motion';
 import { Spinner } from './components/ui/kit';
+import { usePageChange } from './hooks/usePageChange';
 import { KeyboardShortcutsHelp } from './components/ui/KeyboardShortcutsHelp';
 import NotFound from './pages/shared/NotFound';
 
@@ -48,7 +49,7 @@ const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'));
 const Settings = lazy(() => import('./pages/shared/Settings').then(m => ({ default: m.Settings })));
 const Support = lazy(() => import('./pages/shared/Support').then(m => ({ default: m.Support })));
 
-const fallback = <Spinner />;
+const fallback = <div data-page-loading=""><Spinner /></div>;
 
 const EVERYONE: UserRole[] = ['citizen', 'officer', 'dept_head', 'admin', 'super_admin'];
 const STAFF: UserRole[] = ['officer', 'dept_head', 'admin', 'super_admin'];
@@ -125,33 +126,41 @@ const OPEN_ROUTES: [path: string, page: React.ReactElement][] = [
 ];
 
 function Pages() {
-  const location = useLocation();
-  const { pathname } = location;
+  const { shown, opens } = usePageChange();
+  // The outer Routes hands the shown address to every page part, so the menu
+  // and the page change together.
+  return (
+    <Routes location={shown}>
+      <Route path="*" element={<ShownPage pathname={shown.pathname} opens={opens} />} />
+    </Routes>
+  );
+}
+
+const ShownPage: React.FC<{ pathname: string; opens: boolean }> = ({ pathname, opens }) => {
   const transition = useReducedMotion() ? reducedPageTransition : pageTransition;
 
   // The window keeps its scroll position between pages unless told otherwise.
   useLayoutEffect(() => { window.scrollTo(0, 0); }, [pathname]);
 
   const page = (
-    <AnimatePresence mode="wait">
-      <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={pathname}>
-        <Suspense fallback={fallback}>
-          <Routes location={location}>
-            {OPEN_ROUTES.map(([path, element]) => <Route key={path} path={path} element={element} />)}
-            {APP_ROUTES.map(([path, allow, element]) => (
-              <Route key={path} path={path} element={<RoleGuard allow={allow}>{element}</RoleGuard>} />
-            ))}
-            <Route path="/admin" element={<Navigate to="/admin/city-analytics" replace />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Suspense>
-      </motion.div>
-    </AnimatePresence>
+    // A page that opens out of the click is already in place, so it does not fade in too.
+    <motion.div variants={transition} initial={opens ? false : 'initial'} animate="animate" key={pathname}>
+      <Suspense fallback={fallback}>
+        <Routes>
+          {OPEN_ROUTES.map(([path, element]) => <Route key={path} path={path} element={element} />)}
+          {APP_ROUTES.map(([path, allow, element]) => (
+            <Route key={path} path={path} element={<RoleGuard allow={allow}>{element}</RoleGuard>} />
+          ))}
+          <Route path="/admin" element={<Navigate to="/admin/city-analytics" replace />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+    </motion.div>
   );
 
   // The home page and the sign-in pages have their own frame.
   if (pathname === '/' || pathname.startsWith('/auth/')) return <main id="main-content">{page}</main>;
   return <RoleLayout>{page}</RoleLayout>;
-}
+};
 
 export default App;
