@@ -176,3 +176,16 @@ def test_supabase_storage_uses_bucket_handle(monkeypatch):
     bucket_handle.create_signed_url.assert_called_once()
     ttl_arg = bucket_handle.create_signed_url.call_args.args[1]
     assert ttl_arg == 3600
+
+    # A second read reuses the link; half its lifetime later it is signed again.
+    now = storage_mod.time.monotonic()
+    assert store.public_url(key) == url
+    assert bucket_handle.create_signed_url.call_count == 1
+    monkeypatch.setattr(storage_mod.time, "monotonic", lambda: now + 1801)
+    store.public_url(key)
+    assert bucket_handle.create_signed_url.call_count == 2
+
+    # A deleted file's link is not served from memory.
+    store.delete(key)
+    store.public_url(key)
+    assert bucket_handle.create_signed_url.call_count == 3

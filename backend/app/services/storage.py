@@ -41,6 +41,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -211,6 +212,7 @@ class SupabaseStorage(Storage):
     """
 
     SIGNED_URL_TTL_SECONDS = 3600  # 1 hour
+    MAX_CACHED_LINKS = 2000
 
     def __init__(self, url: str, service_role_key: str, bucket: str):
         # Import here so the dev fallback (LocalStorage) does not
@@ -223,6 +225,9 @@ class SupabaseStorage(Storage):
         # The `from_` accessor is the per-bucket handle for
         # upload / signed-URL / delete operations.
         self._bucket_handle = self._client.storage.from_(bucket)
+        # key -> (link, when to sign again). Signing is a network round trip per
+        # photo, which made every ticket list seconds slower.
+        self._links: dict[str, tuple[str, float]] = {}
 
     def save_bytes(self, content: bytes, ext: str, content_type: str, prefix: str = "media") -> str:
         today = datetime.now(timezone.utc)
@@ -242,6 +247,19 @@ class SupabaseStorage(Storage):
         return key
 
     def public_url(self, key: str) -> str:
+        now = time.monotonic()
+        link, renew_at = self._links.get(key, ("", 0.0))
+        if link and now < renew_at:
+            return link
+        link = self._sign(key)
+        if link:
+            if len(self._links) >= self.MAX_CACHED_LINKS:
+                self._links.clear()
+            # Half the lifetime, so a page left open still has working photos.
+            self._links[key] = (link, now + self.SIGNED_URL_TTL_SECONDS / 2)
+        return link
+
+    def _sign(self, key: str) -> str:
         # create_signed_url returns the URL and (in newer client
         # versions) the signed URL token. We only need the URL.
         result = self._bucket_handle.create_signed_url(key, self.SIGNED_URL_TTL_SECONDS)
@@ -256,6 +274,7 @@ class SupabaseStorage(Storage):
         return signed or ""
 
     def delete(self, key: str) -> None:
+        self._links.pop(key, None)
         try:
             self._bucket_handle.remove([key])
         except Exception:
