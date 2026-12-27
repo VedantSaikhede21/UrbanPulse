@@ -1,14 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle, Activity, MessageSquare, Eye, Shield, Search,
-  Zap, Map, Bell, CheckCircle2, BarChart2, Cpu,
-} from 'lucide-react';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
-import { apiJson, useLoad } from '../../lib/staff';
+import { Figures, LoadError, Notice, Page, RefreshError, Section, Spinner, fieldClass } from '../../components/ui/kit';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
-import type { LucideIcon } from 'lucide-react';
+import { apiJson, useLoad } from '../../lib/staff';
+import { timeAgo } from '../../lib/time';
+import type { CityPulse } from '../../lib/types';
 
 interface AgentMetric {
   name: string;
@@ -27,43 +22,31 @@ interface MetricsResponse {
   agents: AgentMetric[];
 }
 
-interface CityPulseData {
-  wards: { name: string; uhs_score: number | null }[];
-  critical_wards: number;
-  trending_categories: { category: string; count: number }[];
-  pulse_alerts: string[];
-}
-
-const AGENT_META: Record<string, { icon: LucideIcon; description: string }> = {
-  'CX Agent': { icon: MessageSquare, description: 'Handles citizen communication and feedback processing' },
-  'Vision Agent': { icon: Eye, description: 'Analyzes uploaded images for damage assessment' },
-  'Trust & Fraud Agent': { icon: Shield, description: 'Detects fraudulent activity and verifies report authenticity' },
-  'Deduplication Agent': { icon: Search, description: 'Identifies and merges duplicate ticket submissions' },
-  'Priority Agent': { icon: Zap, description: 'Assigns priority scores based on severity and urgency' },
-  'Routing Agent': { icon: Map, description: 'Routes tickets to the correct department' },
-  'Escalation Agent': { icon: Bell, description: 'Monitors SLA breaches and escalates overdue tickets' },
-  'Verification Agent': { icon: CheckCircle2, description: 'Verifies resolved tickets and validates closure evidence' },
-  'Analytics Agent': { icon: BarChart2, description: 'Generates city pulse digests and trend analysis' },
+const JOBS: Record<string, string> = {
+  'CX Agent': 'Writes to residents and reads what they answer',
+  'Vision Agent': 'Looks at the photo and says what is broken',
+  'Trust & Fraud Agent': 'Checks that a report is real',
+  'Deduplication Agent': 'Finds reports of the same problem',
+  'Priority Agent': 'Decides how urgent it is',
+  'Routing Agent': 'Sends it to the right department',
+  'Escalation Agent': 'Raises reports that pass their deadline',
+  'Verification Agent': 'Compares the repair photo with the report',
+  'Analytics Agent': 'Sums up how the city is doing',
 };
 
-function formatRelative(iso: string | null): string {
-  if (!iso) return 'never';
-  const then = new Date(iso).getTime();
-  const now = Date.now();
-  const delta = Math.max(0, Math.floor((now - then) / 1000));
-  if (delta < 60) return `${delta}s ago`;
-  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
-  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
-  return `${Math.floor(delta / 86400)}d ago`;
+const PERIODS: [number, string][] = [[60, 'hour'], [1440, '24 hours'], [10080, '7 days']];
+
+function typicalTime({ avg_latency_ms: ms, invocations }: AgentMetric): string {
+  if (ms == null) return invocations ? 'Time not recorded' : '';
+  return ms < 1 ? 'Under 1 ms each' : ms < 1000 ? `${Math.round(ms)} ms each` : `${(ms / 1000).toFixed(1)} s each`;
 }
 
 export const AgentMonitoring: React.FC = () => {
-  useDocumentTitle('Agent Monitoring');
-  const breadcrumbs = useBreadcrumbs();
+  useDocumentTitle('AI agents');
   const [windowChoice, setWindowChoice] = useState(1440);
-  const { data, error, loading, reload: loadData } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async () => {
     const [pulse, metrics, health] = await Promise.all([
-      apiJson<CityPulseData>('/api/analytics/city-pulse'),
+      apiJson<CityPulse>('/api/analytics/city-pulse'),
       apiJson<MetricsResponse>(`/api/agents/metrics?window_minutes=${windowChoice}`),
       apiJson<{ gemini_configured: boolean }>('/api/health'),
     ]);
@@ -72,191 +55,70 @@ export const AgentMonitoring: React.FC = () => {
     const mode = !health.gemini_configured ? 'no-key' : tickets.some(t => t.ai_degraded) ? 'failing' : 'live';
     return { pulse, metrics, mode };
   }, 30_000);
-  useEffect(() => { loadData(); }, [windowChoice, loadData]);
+  useEffect(() => { reload(); }, [windowChoice, reload]);
 
-  if (error && !data) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen">
-        <div role="alert" className="flex flex-col items-center justify-center py-24">
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-status-escalated" />
-          </div>
-          <h3 className="text-base font-semibold mb-1.5">Failed to load agent data</h3>
-          <p className="text-sm text-secondary max-w-xs mb-5">{error}</p>
-          <button type="button" aria-label="Retry loading agent data" onClick={loadData} className="focus-ring px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim">
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <Spinner label="Loading the agents" />;
+  if (!data) return <LoadError title="The agents did not load" message={error!} onRetry={reload} />;
 
-  const pulse = data?.pulse ?? null;
-  const metrics = data?.metrics ?? null;
-  const onlineCount = metrics?.online_count ?? 0;
-  const totalAgents = metrics?.agent_count ?? 9;
-  const totalInvocations = metrics?.total_invocations ?? 0;
-  const windowMinutes = metrics?.window_minutes ?? 1440;
+  const { pulse, metrics, mode } = data;
+  const period = PERIODS.find(([minutes]) => minutes === metrics.window_minutes)?.[1] ?? `${metrics.window_minutes} minutes`;
+  const most = Math.max(1, ...metrics.agents.map(a => a.invocations));
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
-
-      <div className="border-b border-panel-border pb-6">
-        <Breadcrumbs items={breadcrumbs} />
-        <h1 className="text-2xl font-serif italic font-bold">AI Agent Monitoring Console</h1>
-        <p className="text-tertiary text-xs mt-1">
-          What the {totalAgents} pipeline agents actually did, refreshed every 30 seconds.
-        </p>
-        <label className="mt-3 inline-flex items-center gap-2 text-xs text-tertiary">
-          Period
-          <select value={windowChoice} onChange={e => setWindowChoice(Number(e.target.value))}
-            className="focus-ring rounded border border-panel-border bg-background px-2 py-1 text-xs text-foreground">
-            <option value={60}>Last hour</option>
-            <option value={1440}>Last 24 hours</option>
-            <option value={10080}>Last 7 days</option>
+    <Page
+      title={metrics.total_invocations === 0 ? `No agent has run in the last ${period}` : `${metrics.online_count} of ${metrics.agent_count} agents ran in the last ${period}`}
+      lead="What each agent actually did, refreshed every 30 seconds."
+      actions={(
+        <label className="flex items-center gap-3">
+          <span className="font-semibold">Period</span>
+          <select value={windowChoice} onChange={e => setWindowChoice(Number(e.target.value))} className={`${fieldClass} !w-44`}>
+            {PERIODS.map(([minutes, label]) => <option key={minutes} value={minutes}>Last {label}</option>)}
           </select>
         </label>
-      </div>
-
-      {error && <p role="alert" className="text-xs text-status-escalated">Refresh failed: {error}</p>}
-
-      {data && data.mode !== 'live' && (
-        <div role="status" className="rounded-lg border border-status-progress/30 bg-status-progress/10 px-4 py-3 text-sm text-status-progress">
-          <strong>AI is running in fallback mode.</strong>{' '}
-          {data.mode === 'no-key'
-            ? 'No AI key is configured, so reports are sorted by fixed rules and repair photos go to manual review.'
-            : 'Recent AI calls have been failing, so fixed rules are being used until they recover.'}
-          {' '}The runs counted below include fallback runs.
-        </div>
+      )}
+    >
+      <RefreshError error={error} onRetry={reload} />
+      {mode !== 'live' && (
+        <Notice title="AI is running in fallback mode">
+          {mode === 'no-key'
+            ? 'No AI key is set, so reports are sorted by fixed rules and repair photos go to a person.'
+            : 'Recent AI calls have been failing, so fixed rules are used until they recover.'}
+          {' '}The runs below include fallback runs.
+        </Notice>
       )}
 
-      {loading ? (
-        <div role="status" className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
-        </div>
-      ) : (
-        <>
-          {/* System status bar */}
-          <div className="bg-panel-card border border-panel-border rounded-xl p-5 flex items-center justify-between card-glow">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-brand-soft flex items-center justify-center text-brand-lime border border-brand-lime/10">
-                <Cpu size={18} />
+      <Section title="The agents">
+        <ul className="border-t-[1.5px] border-sage">
+          {metrics.agents.map(agent => (
+            <li key={agent.name} className="grid items-center gap-x-8 gap-y-2 border-b border-line py-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_140px_130px]">
+              <div>
+                <h3 className="font-semibold">{agent.name}</h3>
+                <p className="text-sm text-muted">{JOBS[agent.name]}</p>
               </div>
               <div>
-                <p className="text-sm font-semibold">System Status</p>
-                <p className="text-xs text-tertiary">
-                  {totalInvocations === 0
-                    ? 'No agent has run in this period'
-                    : `${onlineCount} of ${totalAgents} agents ran in the last ${windowMinutes < 60 ? `${windowMinutes} minutes` : windowMinutes === 60 ? 'hour' : `${Math.round(windowMinutes / 60)} hours`}`}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2 text-xs text-tertiary">
-                <span className="relative flex h-2 w-2">
-                  <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${onlineCount === totalAgents ? 'bg-status-resolved' : 'bg-status-progress'} opacity-75`} />
-                  <span className={`relative inline-flex rounded-full h-2 w-2 ${onlineCount === totalAgents ? 'bg-status-resolved' : 'bg-status-progress'}`} />
-                </span>
-                <span className="font-mono">{onlineCount}/{totalAgents} ran</span>
-              </div>
-              <div className="flex items-center gap-2 text-xs text-tertiary border-l border-panel-border pl-4">
-                <Activity size={14} className="text-brand-lime" />
-                <span className="font-mono">{totalInvocations.toLocaleString()} runs</span>
-              </div>
-              {pulse && (
-                <div className="flex items-center gap-2 text-xs text-tertiary border-l border-panel-border pl-4">
-                  <Activity size={14} className="text-brand-lime" />
-                  <span className="font-mono">{pulse.critical_wards} critical wards</span>
+                <p className="mb-1.5 text-sm"><strong className="tnum">{agent.invocations.toLocaleString()}</strong> {agent.invocations === 1 ? 'run' : 'runs'}</p>
+                <div className="h-2.5 overflow-hidden rounded-full bg-line/70">
+                  <div className="h-full rounded-full bg-forest transition-[width] duration-700 ease-out" style={{ width: `${(agent.invocations / most) * 100}%` }} />
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+              <p className="text-sm text-muted tnum" title="Average time for one run">{typicalTime(agent)}</p>
+              <p className="text-sm text-muted">{agent.last_active ? timeAgo(agent.last_active) : ''}</p>
+            </li>
+          ))}
+        </ul>
+      </Section>
 
-          {/* Agent grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {(metrics?.agents ?? []).map(agent => {
-              const meta = AGENT_META[agent.name] ?? { icon: Cpu, description: '' };
-              const Icon = meta.icon;
-              return (
-                <div key={agent.name} className="bg-panel-card border border-panel-border rounded-xl p-5 space-y-4 card-glow hover:border-brand-lime/15 transition-all duration-300">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-brand-soft border border-brand-lime/10 flex items-center justify-center text-brand-lime shrink-0">
-                      <Icon size={18} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-semibold truncate">{agent.name}</h3>
-                      <p className="text-xs text-tertiary mt-0.5 leading-relaxed">{meta.description}</p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-tertiary">
-                    <div>
-                      <span className="block uppercase tracking-wider text-[10px]">Runs</span>
-                      <span className="text-sm text-foreground">{agent.invocations.toLocaleString()}</span>
-                    </div>
-                    <div>
-                      <span className="block uppercase tracking-wider text-[10px]">Avg latency</span>
-                      <span className="text-sm text-foreground">
-                        {agent.avg_latency_ms == null ? (agent.invocations ? 'Not recorded' : 'No runs')
-                          : agent.avg_latency_ms < 1 ? '<1ms' : `${Math.round(agent.avg_latency_ms).toLocaleString()}ms`}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-panel-border/60">
-                    <div className="flex items-center gap-1.5">
-                      <span className="relative flex h-2 w-2">
-                        {agent.online && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-resolved opacity-75" />
-                        )}
-                        <span className={`relative inline-flex rounded-full h-2 w-2 ${agent.online ? 'bg-status-resolved' : 'bg-gray-600'}`} />
-                      </span>
-                      <span className={`text-[10px] font-mono uppercase tracking-wider ${agent.online ? 'text-status-resolved' : 'text-tertiary'}`}>
-                        {agent.online ? 'Ran recently' : 'No runs'}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-mono text-tertiary">{(agent.last_active ? formatRelative(agent.last_active) : 'not in this period')}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Live data section from city-pulse */}
-          {pulse && (
-            <div className="bg-panel-card border border-panel-border rounded-lg p-5 space-y-3">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Activity size={16} className="text-brand-lime" />
-                City Pulse Snapshot
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                <div className="bg-panel-bg border border-panel-border rounded p-3">
-                  <span className="text-tertiary block font-mono text-[10px] uppercase tracking-wider mb-1">Total Wards</span>
-                  <span className="text-lg font-serif italic font-bold">{pulse.wards.length}</span>
-                </div>
-                <div className="bg-panel-bg border border-panel-border rounded p-3">
-                  <span className="text-tertiary block font-mono text-[10px] uppercase tracking-wider mb-1">Critical Wards</span>
-                  <span className={`text-lg font-serif italic font-bold ${pulse.critical_wards > 0 ? 'text-status-escalated' : 'text-status-resolved'}`}>
-                    {pulse.critical_wards}
-                  </span>
-                </div>
-                <div className="bg-panel-bg border border-panel-border rounded p-3">
-                  <span className="text-tertiary block font-mono text-[10px] uppercase tracking-wider mb-1">Trending Issues</span>
-                  <span className="text-lg font-serif italic font-bold">{pulse.trending_categories.length}</span>
-                </div>
-              </div>
-              {pulse.pulse_alerts.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  {pulse.pulse_alerts.map((alert, i) => (
-                    <div key={i} className="bg-status-progress/10 border border-status-progress/30 text-status-progress text-xs px-3 py-2 rounded flex items-start gap-2">
-                      <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-                      <span>{alert}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </div>
+      <Section title="What they see in the city">
+        <Figures items={[
+          { label: 'Runs in this period', value: metrics.total_invocations.toLocaleString() },
+          { label: 'Areas covered', value: pulse.wards.length },
+          { label: 'Critical areas', value: pulse.critical_wards, late: pulse.critical_wards > 0 },
+          { label: 'Types trending', value: pulse.trending_categories.length },
+        ]} />
+        {pulse.pulse_alerts.length > 0 && (
+          <div className="mt-8"><Notice late title="Needs attention">{pulse.pulse_alerts.map(alert => <p key={alert}>{alert}</p>)}</Notice></div>
+        )}
+      </Section>
+    </Page>
   );
 };

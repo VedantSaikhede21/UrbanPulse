@@ -1,198 +1,72 @@
-import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import {
-  AlertTriangle, FileText, CheckCircle2, Users, TrendingUp, RotateCcw,
-} from 'lucide-react';
-import { Badge } from '../../components/ui/Badge';
-import { MetricCard } from '../../components/ui/Card';
-import { SkeletonCard } from '../../components/ui/Skeleton';
-import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import React, { useState } from 'react';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
-import type { Ticket } from '../../lib/types';
+import { StatusBadge } from '../../components/ui/StatusBadge';
+import { Table, type Column } from '../../components/ui/Table';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { apiJson, formatDateTime, isDone, isOpen, isOverdue, priorityLevel, shortId, useLoad, type StaffTicket } from '../../lib/staff';
 import type { Officer } from '../../lib/types';
-import { isOpenStatus, isResolvedStatus } from '../../lib/ticketStatus';
 import { TicketPanel } from '../dept/TicketPanel';
-import { StatusBadge } from '../dept/ui';
-
-
-
-
-function formatDate(dateStr: string): string {
-  if (!dateStr) return 'N/A';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-}
+import { Figures, LoadError, Page, RefreshError, Section, Spinner, plainButton } from '../../components/ui/kit';
 
 export const AdminDashboard: React.FC = () => {
-  useDocumentTitle('Admin Dashboard');
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [officers, setOfficers] = useState<Officer[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  useDocumentTitle('Everything at a glance');
   const [openId, setOpenId] = useState<string | null>(null);
+  const { data, error, loading, reload } = useLoad(async () => {
+    const [tickets, officers] = await Promise.all([
+      apiJson<StaffTicket[]>('/api/tickets'),
+      apiJson<Officer[]>('/api/officers'),
+    ]);
+    return { tickets, officers };
+  });
 
-  const loadData = () => {
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      apiFetch('/api/tickets'),
-      apiFetch('/api/officers'),
-    ])
-      .then(async ([ticketRes, officerRes]) => {
-        if (!ticketRes.ok) throw new Error(`Tickets API error (${ticketRes.status})`);
-        if (!officerRes.ok) throw new Error(`Officers API error (${officerRes.status})`);
-        return Promise.all([ticketRes.json(), officerRes.json()]);
-      })
-      .then(([ticketData, officerData]) => {
-        setTickets(ticketData);
-        setOfficers(officerData);
-        setLoading(false);
-      })
-      .catch(err => {
-        setError(err.message || 'Failed to load dashboard data');
-        setLoading(false);
-      });
-  };
+  if (loading) return <Spinner label="Loading the overview" />;
+  if (!data) return <LoadError title="The overview did not load" message={error!} onRetry={reload} />;
 
-  useEffect(() => { loadData(); }, []);
+  const { tickets, officers } = data;
+  const open = tickets.filter(isOpen).length;
+  const late = tickets.filter(t => isOverdue(t)).length;
+  // The server does not promise an order, so the newest are picked here.
+  const recent = [...tickets].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).slice(0, 8);
 
-  const totalTickets = tickets.length;
-  const openTickets = tickets.filter(t => isOpenStatus(t.status)).length;
-  const resolvedTickets = tickets.filter(t => isResolvedStatus(t.status)).length;
-  // Count field officers only. DepartmentDashboard filters the same way, so
-  // the two dashboards can no longer report different headcounts for the same
-  // roster pulled from /api/officers.
-  const activeOfficers = officers.filter(o => o.is_active && o.role === 'officer').length;
-  // Sort by created_at descending before slicing. The old `slice(-5).reverse()`
-  // assumed the API always returns oldest-first; when it returns newest-first
-  // that silently surfaced the 5 OLDEST tickets as "Recent Tickets".
-  const recentTickets = [...tickets]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 5);
-
-  if (error) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen">
-        <div role="alert" className="flex flex-col items-center justify-center py-24">
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-status-escalated" />
-          </div>
-          <h3 className="text-base font-semibold mb-1.5">Failed to load dashboard</h3>
-          <p className="text-sm text-gray-400 max-w-xs mb-5">{error}</p>
-          <button
-            type="button"
-            aria-label="Retry loading dashboard"
-            onClick={loadData}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim transition-all disabled:opacity-50"
-          >
-            <RotateCcw size={14} className={loading ? 'animate-spin' : ''} />
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const columns: Column<StaffTicket>[] = [
+    {
+      key: 'category', header: 'Problem',
+      accessor: t => <span className="font-semibold">{t.category} <span className="ml-1 text-sm font-normal text-muted">{shortId(t.id)}</span></span>,
+    },
+    { key: 'status', header: 'Status', accessor: t => <StatusBadge ticket={t} hideFlag /> },
+    { key: 'priority', header: 'Priority', accessor: t => <span className={t.priority_score >= 3 ? 'font-semibold' : 'text-muted'}>{priorityLevel(t.priority_score)}</span> },
+    { key: 'created', header: 'Sent', accessor: t => <span className="whitespace-nowrap text-muted">{formatDateTime(t.created_at)}</span> },
+    { key: 'due', header: 'Deadline', accessor: t => <SlaCountdown expectedResolutionAt={t.expected_resolution_at} status={t.status} /> },
+    {
+      key: 'open', header: '', align: 'right',
+      accessor: t => (
+        <button type="button" className={plainButton} aria-label={`Open report ${shortId(t.id)}`}
+          onClick={e => { e.stopPropagation(); setOpenId(t.id); }}>Open</button>
+      ),
+    },
+  ];
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
-
-      <div className="border-b border-panel-border pb-6">
-        <h1 className="text-2xl font-serif italic font-bold">Super Admin Dashboard</h1>
-        <p className="text-gray-500 text-xs mt-1">
-          System-wide overview — ticket metrics, active officers, and recent activity.
-        </p>
-      </div>
-
-      {loading ? (
-        <div role="status" className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <SkeletonCard key={i} />
-          ))}
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <MetricCard label="Total Tickets" icon={<FileText size={18} />}>
-              {totalTickets}
-            </MetricCard>
-            <MetricCard label="Open" icon={<TrendingUp size={18} />}>
-              {openTickets}
-            </MetricCard>
-            <MetricCard label="Resolved" icon={<CheckCircle2 size={18} />} accent>
-              {resolvedTickets}
-            </MetricCard>
-            <MetricCard label="Active Officers" icon={<Users size={18} />}>
-              {activeOfficers}
-            </MetricCard>
-          </div>
-
-          <div className="bg-panel-card border border-panel-border rounded-lg card-glow overflow-hidden">
-            <div className="px-5 py-4 border-b border-panel-border flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Recent Tickets</h3>
-              <span className="text-[10px] font-mono text-gray-500">{recentTickets.length} entries</span>
-            </div>
-            {recentTickets.length === 0 ? (
-              <div className="flex flex-col items-center py-12 text-center">
-                <FileText size={28} className="text-gray-600 mb-3" />
-                <p className="text-sm text-gray-500">No tickets found.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto scrollbar-thin">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-panel-border text-gray-500 text-[10px] font-mono uppercase tracking-wider">
-                      <th className="text-left px-5 py-3 font-medium">ID</th>
-                      <th className="text-left px-5 py-3 font-medium">Category</th>
-                      <th className="text-left px-5 py-3 font-medium">Status</th>
-                      <th className="text-left px-5 py-3 font-medium">Priority</th>
-                      <th className="text-left px-5 py-3 font-medium">Created</th>
-                      <th className="text-left px-5 py-3 font-medium">SLA</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recentTickets.map((ticket, i) => (
-                      <motion.tr
-                        key={ticket.id}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.3, delay: i * 0.05, ease: [0.16, 1, 0.3, 1] }}
-                        onClick={() => setOpenId(ticket.id)}
-                        className="border-b border-panel-border/50 hover:bg-panel-bg/60 transition-colors cursor-pointer"
-                      >
-                        <td className="px-5 py-3 font-mono">
-                          <button type="button" className="focus-ring text-brand-lime underline" onClick={() => setOpenId(ticket.id)}>
-                            #{ticket.id.slice(0, 8)}
-                          </button>
-                        </td>
-                        <td className="px-5 py-3 text-foreground font-medium">{ticket.category}</td>
-                        <td className="px-5 py-3">
-                          <StatusBadge status={ticket.status} />
-                        </td>
-                        <td className="px-5 py-3">
-                          <Badge type="priority" value={ticket.priority_score >= 3 ? 'high' : ticket.priority_score === 2 ? 'medium' : 'low'} />
-                        </td>
-                        <td className="px-5 py-3 text-gray-500 font-mono">{formatDate(ticket.created_at)}</td>
-                        <td className="px-5 py-3">
-                          <SlaCountdown
-                            expectedResolutionAt={ticket.expected_resolution_at}
-                            status={ticket.status}
-                          />
-                        </td>
-                      </motion.tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </>
-      )}
+    <Page
+      title={open ? `${open} of ${tickets.length} reports are open` : 'Nothing is open right now'}
+      lead="The whole system on one page: reports, deadlines and the people working on them."
+    >
+      <RefreshError error={error} onRetry={reload} />
+      <Figures items={[
+        { label: 'Open', value: open },
+        { label: 'Late', value: late, late: late > 0 },
+        { label: 'Fixed', value: tickets.filter(isDone).length },
+        { label: 'All reports', value: tickets.length },
+        // Field officers only, as on the department overview.
+        { label: 'Active officers', value: officers.filter(o => o.is_active && o.role === 'officer').length },
+      ]} />
+      <Section title="Latest reports">
+        <Table columns={columns} data={recent} keyAccessor={t => t.id} onRowClick={t => setOpenId(t.id)}
+          emptyState={{ title: 'No reports yet', message: 'The newest reports appear here.' }} />
+      </Section>
       {tickets.filter(t => t.id === openId).map(t => (
-        <TicketPanel key={t.id} ticket={t} officers={officers} role="super_admin" onClose={() => setOpenId(null)} onChanged={loadData} />
+        <TicketPanel key={t.id} ticket={t} officers={officers} role="super_admin" onClose={() => setOpenId(null)} onChanged={reload} />
       ))}
-    </div>
+    </Page>
   );
 };

@@ -1,192 +1,118 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { MapContainer } from 'react-leaflet';
-import { AlertTriangle, Loader, Flame } from 'lucide-react';
-import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import { latLngBounds } from 'leaflet';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
 import { BaseMap } from '../../components/map/BaseMap';
 import { ClusteredMarkers, type MapItem } from '../../components/map/ClusteredMarkers';
-import {
-  OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, isResolvedStatus, statusLabel, statusMapColor,
-} from '../../lib/ticketStatus';
+import { MapLegend } from '../../components/map/MapLegend';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { LoadError, Page, RefreshError, Spinner, plainButton } from '../../components/ui/kit';
+import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { apiJson, isDone, isOverdue, useLoad, type StaffTicket } from '../../lib/staff';
+import { OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, statusLabel } from '../../lib/ticketStatus';
 import type { Officer } from '../../lib/types';
-import { apiJson, type StaffTicket } from '../../lib/staff';
 import { TicketPanel } from '../dept/TicketPanel';
-import { CITY_CENTER } from '../../lib/city';
 
+const STATUSES = [...OPEN_TICKET_STATUSES, ...RESOLVED_TICKET_STATUSES];
+/** The size of a mark follows priority; its ring follows the stage. */
+const PRIORITY_SIZE: Record<number, number> = { 1: 20, 2: 26, 3: 34 };
 
-const LEGEND = [...OPEN_TICKET_STATUSES, ...RESOLVED_TICKET_STATUSES];
-/** Dot size follows priority; colour follows status. */
-const PRIORITY_RADIUS: Record<number, number> = { 1: 7, 2: 10, 3: 14 };
+type Show = 'all' | 'open' | 'late' | 'fixed';
 
 export const IncidentMap: React.FC = () => {
-  useDocumentTitle('Incident Map');
-  const [tickets, setTickets] = useState<StaffTicket[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showHeatmap, setShowHeatmap] = useState(true);
-  const [officers, setOfficers] = useState<Officer[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
+  useDocumentTitle('Live map');
   const { role } = useAuth();
+  const [show, setShow] = useState<Show>('all');
+  const [showHeatmap, setShowHeatmap] = useState(true);
+  const [openId, setOpenId] = useState<string | null>(null);
 
-  useEffect(() => {
-    apiJson<Officer[]>('/api/officers').then(setOfficers, () => {});
-  }, []);
+  const { data, error, loading, reload } = useLoad(async () => {
+    const [tickets, officers] = await Promise.all([
+      apiJson<StaffTicket[]>('/api/tickets'),
+      apiJson<Officer[]>('/api/officers').catch(() => [] as Officer[]),
+    ]);
+    return { tickets, officers };
+  });
+  const tickets = useMemo(() => data?.tickets ?? [], [data]);
+  const shown = useMemo(
+    () => tickets.filter(t => show === 'all' || (show === 'open' ? !isDone(t) : show === 'late' ? isOverdue(t) : isDone(t))),
+    [tickets, show],
+  );
 
-  const loadData = () => {
-    setLoading(true);
-    setError(null);
-    apiFetch('/api/tickets')
-      .then(async res => {
-        if (!res.ok) throw new Error(`API error (${res.status})`);
-        return res.json();
-      })
-      .then((data: StaffTicket[]) => {
-        setTickets(data);
-        setLoading(false);
-      })
-      .catch(err => {
-        setError(err.message || 'Failed to load tickets');
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => { loadData(); }, []);
-
-  const avgLat = tickets.length > 0
-    ? tickets.reduce((s, t) => s + t.latitude, 0) / tickets.length
-    : CITY_CENTER.lat;
-  const avgLng = tickets.length > 0
-    ? tickets.reduce((s, t) => s + t.longitude, 0) / tickets.length
-    : CITY_CENTER.lng;
-
-  const openCount = tickets.filter(t => !isResolvedStatus(t.status)).length;
-
-  // Heatmap weights: open + priority. Same formula as PublicMap so the
-  // two views share a comparable visual signal.
+  // Open and urgent reports weigh most, as on the public map.
   const heatPoints: HeatPoint[] = useMemo(
-    () => tickets.map(t => {
-      const open = !isResolvedStatus(t.status) ? 0.5 : 0.0;
-      const pri = Math.min(1, Math.max(0, t.priority_score / 3)) * 0.5;
-      return { lat: t.latitude, lng: t.longitude, weight: Math.min(1, open + pri) };
-    }),
-    [tickets],
+    () => shown.map(t => ({
+      lat: t.latitude,
+      lng: t.longitude,
+      weight: Math.min(1, (isDone(t) ? 0 : 0.5) + Math.min(1, Math.max(0, t.priority_score / 3)) * 0.5),
+    })),
+    [shown],
   );
 
   const markers: MapItem[] = useMemo(
-    () => tickets.map(t => ({
+    () => shown.map(t => ({
       id: t.id,
       lat: t.latitude,
       lng: t.longitude,
-      color: statusMapColor(t.status),
-      radius: PRIORITY_RADIUS[t.priority_score] ?? 10,
+      status: t.status,
+      late: isOverdue(t),
+      size: PRIORITY_SIZE[t.priority_score] ?? 26,
       label: `${t.category}, ${statusLabel(t.status)}`,
       popup: (
-        <div className="text-xs space-y-1">
-          <p className="font-bold">{t.category}</p>
-          <p className="text-gray-500">{t.description?.slice(0, 100)}</p>
-          <p className="font-mono font-bold">{statusLabel(t.status)}</p>
-          <button type="button" className="underline" onClick={() => setOpenId(t.id)}>Open ticket</button>
+        <div className="space-y-2">
+          <p className="text-lg font-semibold">{t.category}</p>
+          <p>{t.description?.slice(0, 100)}</p>
+          <StatusBadge ticket={t} />
+          <button type="button" className={plainButton} onClick={() => setOpenId(t.id)}>Open report</button>
         </div>
       ),
     })),
-    [tickets],
+    [shown],
   );
 
-  if (error) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto min-h-screen">
-        <div className="flex flex-col items-center justify-center py-24">
-          <div className="w-14 h-14 rounded-full bg-status-escalated/10 border border-status-escalated/30 flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-status-escalated" />
-          </div>
-          <h3 className="text-base font-semibold mb-1.5">Failed to load incident data</h3>
-          <p className="text-sm text-gray-400 max-w-xs mb-5">{error}</p>
-          <button type="button" onClick={loadData} className="px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim">
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <Spinner label="Loading the live map" />;
+  if (!data) return <LoadError title="The live map did not load" message={error!} onRetry={reload} />;
+
+  const open = tickets.filter(t => !isDone(t)).length;
+  const late = tickets.filter(t => isOverdue(t)).length;
+  const filters: [Show, string, number][] = [['all', 'All', tickets.length], ['open', 'Open', open], ['late', 'Late', late], ['fixed', 'Fixed', tickets.length - open]];
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6 min-h-screen">
-
-      <div className="border-b border-panel-border pb-6">
-        <h1 className="text-2xl font-serif italic font-bold">Incident Map</h1>
-        <p className="text-gray-500 text-xs mt-1">
-          Geospatial view of all reported incidents — colour shows status, size shows priority.
-        </p>
-      </div>
-
-      {loading ? (
-        <div className="flex items-center justify-center py-24" role="status" aria-label="Loading incidents">
-          <Loader size={24} className="text-brand-lime animate-spin" />
-        </div>
-      ) : tickets.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-24 text-center">
-          <div className="w-14 h-14 rounded-full bg-panel-card border border-panel-border flex items-center justify-center mb-4">
-            <AlertTriangle size={24} className="text-gray-500" />
-          </div>
-          <h3 className="text-base font-semibold mb-1.5">No incidents to display</h3>
-          <p className="text-sm text-gray-400 max-w-xs mb-5">
-            When citizens file reports with location data, they will appear on this map.
-          </p>
-          <button type="button" onClick={loadData} className="px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded hover:bg-brand-dim">
-            Refresh
-          </button>
-        </div>
+    <Page
+      title={open ? `Where the ${open} open reports are` : 'Nothing is open on the map'}
+      lead="The ring shows the stage, and a bigger mark means a higher priority. Choose one to open it."
+    >
+      <RefreshError error={error} onRetry={reload} />
+      {tickets.length === 0 ? (
+        <EmptyState title="No reports to show" message="Reports with a place on the map appear here." action={{ label: 'Refresh', onClick: reload, variant: 'secondary' }} />
       ) : (
-        <>
-          {/* Summary bar */}
-          <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
-            <span className="font-mono">{tickets.length} total incidents</span>
-            <span className="font-mono text-status-progress">{openCount} open</span>
-            <span className="font-mono text-status-resolved">{tickets.length - openCount} resolved</span>
-            <button
-              type="button"
-              onClick={() => setShowHeatmap(v => !v)}
-              aria-pressed={showHeatmap}
-              aria-label="Toggle heatmap layer"
-              className={`focus-ring ml-auto inline-flex items-center gap-1.5 text-[10px] font-mono px-2.5 py-1 rounded border transition-colors ${
-                showHeatmap
-                  ? 'bg-brand-soft border-brand-lime/30 text-brand-lime'
-                  : 'border-border-default text-text-tertiary hover:text-foreground'
-              }`}
-            >
-              <Flame size={12} />
-              {showHeatmap ? 'Heatmap on' : 'Heatmap off'}
-            </button>
-            <div className="flex items-center gap-3 flex-wrap">
-              {LEGEND.map(status => (
-                <span key={status} className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: statusMapColor(status) }} />
-                  {statusLabel(status)}
-                </span>
+        <section aria-label="Live map">
+          <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-3">
+            <div role="group" aria-label="Show" className="segmented">
+              {filters.map(([value, label, count]) => (
+                <button key={value} type="button" aria-pressed={show === value} onClick={() => setShow(value)}>{label} <span className="tnum">{count}</span></button>
               ))}
             </div>
+            <label className="flex h-11 cursor-pointer items-center gap-2.5">
+              <input type="checkbox" checked={showHeatmap} onChange={e => setShowHeatmap(e.target.checked)} className="h-5 w-5" />Heat map
+            </label>
+            <button type="button" onClick={reload} className={`${plainButton} ml-auto`}>Refresh</button>
           </div>
-
-          {/* Map */}
-          <div className="h-[600px] w-full rounded-lg overflow-hidden border border-panel-border relative">
-            <MapContainer
-              center={[avgLat, avgLng]}
-              zoom={13}
-              className="h-full w-full"
-              scrollWheelZoom={true}
-            >
+          <div role="region" aria-label="Map of all reports" className="isolate h-[70vh] min-h-[480px] overflow-hidden rounded-2xl">
+            <MapContainer bounds={latLngBounds(tickets.map(t => [t.latitude, t.longitude])).pad(0.08)} boundsOptions={{ maxZoom: 15 }} className="h-full w-full" scrollWheelZoom>
               <BaseMap />
               <HeatmapLayer points={heatPoints} visible={showHeatmap} />
               <ClusteredMarkers items={markers} />
             </MapContainer>
           </div>
-        </>
+          <MapLegend statuses={STATUSES} heat={showHeatmap} late />
+        </section>
       )}
       {tickets.filter(t => t.id === openId).map(t => (
-        <TicketPanel key={t.id} ticket={t} officers={officers} role={role} onClose={() => setOpenId(null)} onChanged={loadData} />
+        <TicketPanel key={t.id} ticket={t} officers={data.officers} role={role} onClose={() => setOpenId(null)} onChanged={reload} />
       ))}
-    </div>
+    </Page>
   );
 };
