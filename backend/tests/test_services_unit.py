@@ -301,6 +301,7 @@ def test_valid_ticket_statuses_frozen():
         "assigned",
         "in_progress",
         "resolved",
+        "needs_review",
         "verified",
     )
 

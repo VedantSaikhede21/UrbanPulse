@@ -8,15 +8,32 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.agents import graph as agent_graph
+from app.auth.scope import ANONYMOUS_USER_ID, can_view_ticket, department_condition, own_department
+from app.city import CITY_NAME, is_valid_point
 from app.config import settings
-from app.db.models import Citizen, Ticket
-from app.services import audit
+from app.db.models import Ticket
+from app.services import audit, notifications
+from app.services.routing import CATEGORIES
 from app.services.sla import compute_expected_resolution
 from app.services.storage import get_storage
 
 logger = structlog.get_logger(__name__)
 
-VALID_TICKET_STATUSES = ("reported", "assigned", "in_progress", "resolved", "verified")
+VALID_TICKET_STATUSES = ("reported", "assigned", "in_progress", "resolved", "needs_review", "verified")
+QUEUE_STATUSES = ("reported", "assigned", "in_progress", "needs_review")
+VALID_SEVERITIES = ("low", "medium", "high")
+MAX_DESCRIPTION_LENGTH = 2000
+
+# Moves a dept_head, admin or super_admin may make by hand. "resolved" is only
+# reached through /resolve, and "verified" only by approving a needs_review.
+MANAGER_TRANSITIONS = {
+    "reported": ("assigned", "in_progress"),
+    "assigned": ("reported", "in_progress"),
+    "in_progress": ("reported", "assigned"),
+    "resolved": ("in_progress", "needs_review"),
+    "needs_review": ("in_progress", "verified"),
+    "verified": ("in_progress",),
+}
 
 
 def _resolve_media_url(stored: Optional[str]) -> Optional[str]:
@@ -101,12 +118,38 @@ def serialize_ticket(t: Ticket) -> dict:
     }
 
 
-def list_tickets(db: Session, citizen_id: Optional[str]) -> List[dict]:
+def _page(query, limit: Optional[int], offset: int) -> List[dict]:
+    if offset:
+        query = query.offset(offset)
+    if limit:
+        query = query.limit(limit)
+    return [serialize_ticket(t) for t in query.all()]
+
+
+def list_tickets(
+    db: Session,
+    citizen_id: Optional[str],
+    department: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> List[dict]:
     query = db.query(Ticket)
     if citizen_id:
         query = query.filter(Ticket.citizen_id == citizen_id)
-    tickets = query.order_by(Ticket.created_at.desc()).all()
-    return [serialize_ticket(t) for t in tickets]
+    if department is not None:
+        query = query.filter(department_condition(db, department))
+    return _page(query.order_by(Ticket.created_at.desc(), Ticket.id), limit, offset)
+
+
+def officer_queue(db: Session, role: str, user_id: str, limit: Optional[int] = None, offset: int = 0) -> List[dict]:
+    """Open work: an officer's own, a dept_head's department, or the whole city."""
+    query = db.query(Ticket).filter(Ticket.status.in_(QUEUE_STATUSES))
+    if role == "officer":
+        query = query.filter(Ticket.assigned_officer_id == UUID(user_id))
+    elif role == "dept_head":
+        query = query.filter(department_condition(db, own_department(db, user_id)))
+    query = query.order_by(Ticket.priority_score.desc(), Ticket.created_at.asc(), Ticket.id)
+    return _page(query, limit, offset)
 
 
 def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_meters: float) -> List[dict]:
@@ -155,17 +198,39 @@ def get_ticket(db: Session, ticket_id: str, role: str, user_id: str) -> dict:
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
-    # Citizens may only view their own tickets; staff roles may view any.
     # 404 (not 403) avoids revealing whether a ticket exists.
-    if role == "citizen" and user_id != "00000000-0000-0000-0000-000000000000":
-        if ticket.citizen_id is None or str(ticket.citizen_id) != user_id:
-            raise HTTPException(status_code=404, detail="Ticket not found")
+    if not can_view_ticket(db, role, user_id, ticket):
+        raise HTTPException(status_code=404, detail="Ticket not found")
     return serialize_ticket(ticket)
 
 
+def _refuse(message: str) -> None:
+    raise HTTPException(status_code=422, detail=message)
+
+
 def create_ticket(db: Session, role: str, user_id: str, body, background=None) -> dict:
+    if body.category not in CATEGORIES:
+        _refuse(f"Please choose one of these categories: {', '.join(CATEGORIES)}.")
+    if body.severity not in VALID_SEVERITIES:
+        _refuse("Severity must be low, medium or high.")
+    description = body.description
+    if description and len(description) > MAX_DESCRIPTION_LENGTH:
+        _refuse(f"Please keep the description under {MAX_DESCRIPTION_LENGTH} characters.")
+    if not is_valid_point(body.latitude, body.longitude):
+        _refuse(
+            f"This location is outside the area we cover. Please pick a spot in {CITY_NAME}."
+        )
+    # Media values are cleaned here before storage (normalize_media_key in
+    # services/storage.py plugs in at this point).
+    original_media_url = body.original_media_url
+    voice_note_url = body.voice_note_url
+    if any(v and len(v) > 500 for v in (original_media_url, voice_note_url)):
+        _refuse("The attached file link is too long. Please upload the file again.")
+
+    # Only a resident owns a report. One filed by staff has no citizen; the
+    # audit row below records who filed it.
     citizen_id = None
-    if role == "citizen" and user_id != "00000000-0000-0000-0000-000000000000":
+    if role == "citizen" and user_id != ANONYMOUS_USER_ID:
         # Defense in depth: get_current_user already rejects non-UUID subs,
         # but a malformed citizen identity must never produce an unowned
         # ticket even if a future code path constructs AuthUser differently.
@@ -173,27 +238,20 @@ def create_ticket(db: Session, role: str, user_id: str, body, background=None) -
             citizen_id = UUID(user_id)
         except (ValueError, TypeError):
             raise HTTPException(status_code=401, detail="Invalid citizen identity")
-    else:
-        try:
-            first_citizen = db.query(Citizen).first()
-            if first_citizen:
-                citizen_id = first_citizen.id
-        except Exception:
-            db.rollback()
 
+    location_source = getattr(body, "location_source", None)
     ticket = Ticket(
         citizen_id=citizen_id,
         latitude=body.latitude,
         longitude=body.longitude,
-        location_source=getattr(body, "location_source", "gps") or "gps",
+        location_source=location_source if location_source in ("gps", "geocoded") else "gps",
         category=body.category,
         severity=body.severity,
-        description=body.description,
-        original_media_url=body.original_media_url,
-        voice_note_url=body.voice_note_url,
-        status=body.status,
-        priority_score=body.priority_score,
-        priority_reason=body.priority_reason,
+        description=description,
+        original_media_url=original_media_url,
+        voice_note_url=voice_note_url,
+        status="reported",
+        priority_score=2,
         # Phase 4: SLA countdown. Computed from the
         # configurable system_settings.sla_minutes_by_category
         # map; falls back to 24h if the row is missing or the
@@ -260,6 +318,15 @@ async def _enqueue_triage_async(ticket_id: str) -> None:
         logger.warning("enqueue_triage_async_failed", ticket_id=ticket_id, error=str(e))
 
 
+def invalidate_analytics() -> None:
+    """A status change shifts the open-ticket counts. Best-effort."""
+    try:
+        from app.services import cache
+        cache.invalidate_analytics_sync()
+    except Exception:
+        pass
+
+
 def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, user_id: str) -> dict:
     if role not in ("officer", "dept_head", "admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Officer access required")
@@ -271,10 +338,25 @@ def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, us
         UUID(ticket_id)
     except (ValueError, TypeError):
         raise HTTPException(status_code=404, detail="Ticket not found")
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
-    if not ticket:
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update().first()
+    if not ticket or not can_view_ticket(db, role, user_id, ticket):
         raise HTTPException(status_code=404, detail="Ticket not found")
+    if role == "officer" and str(ticket.assigned_officer_id) != user_id:
+        raise HTTPException(status_code=403, detail="This ticket is not assigned to you")
     previous = ticket.status
+    if status == previous:
+        return serialize_ticket(ticket)
+    if status == "resolved":
+        raise HTTPException(status_code=409, detail="To resolve a ticket, submit a photo of the finished work.")
+    if role == "officer":
+        if (previous, status) != ("assigned", "in_progress"):
+            raise HTTPException(status_code=403, detail="Officers can only start work on an assigned ticket")
+    elif status not in MANAGER_TRANSITIONS.get(previous, ()):
+        raise HTTPException(status_code=409, detail=f"A {previous.replace('_', ' ')} ticket cannot be set to {status.replace('_', ' ')}")
+    if status == "assigned" and ticket.assigned_officer_id is None:
+        raise HTTPException(status_code=409, detail="Assign an officer to this ticket first")
+    if status == "reported":
+        ticket.assigned_officer_id = None
     ticket.status = status
     db.commit()
     db.refresh(ticket)
@@ -286,27 +368,20 @@ def update_ticket_status(db: Session, ticket_id: str, status: str, role: str, us
         record_id=ticket_id,
         details={"from": previous, "to": status},
     )
-
-    # Phase 5: a status change shifts the open-ticket count
-    # behind city-pulse alerts and the ward trending aggregate.
-    # Drop the cache so the next read reflects the new state.
-    # Best-effort: a Redis outage just means the next read waits
-    # for the TTL. Run in a thread so the sync endpoint stays
-    # non-blocking on the (rare) Redis round-trip.
-    try:
-        from app.services import cache
-        cache.invalidate_analytics_sync()
-    except Exception:
-        pass
-
+    invalidate_analytics()
+    notifications.notify_status_change(db, ticket)
     return serialize_ticket(ticket)
 
 
 def delete_ticket(db: Session, ticket_id: str, role: str, user_id: Optional[str] = None) -> dict:
-    if not settings.DEV_ALLOW_DELETE:
+    if not settings.DEV_ALLOW_DELETE or settings.ENV != "development":
         raise HTTPException(status_code=403, detail="DELETE endpoint is disabled outside development")
     if role not in ("admin", "super_admin"):
         raise HTTPException(status_code=403, detail="Admin or super_admin role required")
+    try:
+        UUID(ticket_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Ticket not found")
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")

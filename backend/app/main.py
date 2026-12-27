@@ -16,6 +16,7 @@ from app.limiter import limiter
 from sqlalchemy.orm import Session
 
 from app.agents import runtime
+from app.auth import scope
 from app.auth.deps import AuthUser, get_current_user, get_optional_user
 from app.config import settings
 from app.db.session import get_db
@@ -143,6 +144,7 @@ async def demo_seed(authorization: str = Header(None)):
 # ── Request models ───────────────────────────────────────
 
 class CreateTicketRequest(BaseModel):
+    # status and priority are decided by the server; extra fields are ignored.
     category: str
     severity: str = "medium"
     description: Optional[str] = None
@@ -151,9 +153,6 @@ class CreateTicketRequest(BaseModel):
     original_media_url: Optional[str] = None
     voice_note_url: Optional[str] = None
     location_source: Optional[str] = "gps"
-    status: str = "reported"
-    priority_score: int = Field(default=2, ge=1, le=3)
-    priority_reason: Optional[str] = None
 
     @field_validator("latitude")
     @classmethod
@@ -167,20 +166,6 @@ class CreateTicketRequest(BaseModel):
     def validate_longitude(cls, v):
         if v < -180 or v > 180:
             raise ValueError("longitude must be between -180 and 180")
-        return v
-
-    @field_validator("description")
-    @classmethod
-    def validate_description(cls, v):
-        if v and len(v) > 2000:
-            raise ValueError("description must not exceed 2000 characters")
-        return v
-
-    @field_validator("category")
-    @classmethod
-    def validate_category(cls, v):
-        if len(v) > 100:
-            raise ValueError("category must not exceed 100 characters")
         return v
 
 
@@ -423,9 +408,15 @@ def mark_all_notifications_read(
 # ── Tickets CRUD ─────────────────────────────────────────
 
 @app.get("/api/tickets")
-def list_tickets(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
-    citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != "00000000-0000-0000-0000-000000000000" else None
-    return tickets.list_tickets(db, citizen_id)
+def list_tickets(
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    citizen_id = current_user.id if current_user.role == "citizen" and current_user.id != ANONYMOUS_USER_ID else None
+    department = scope.own_department(db, current_user.id) if current_user.role == "dept_head" else None
+    return tickets.list_tickets(db, citizen_id, department, limit, offset)
 
 
 @app.get("/api/tickets/near", response_model=List[PublicTicketOut])
@@ -484,22 +475,15 @@ def create_ticket(
 # ── Officer endpoints ────────────────────────────────────
 
 @app.get("/api/officers/queue", response_model=List[TicketOut])
-def officer_queue(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
-    if current_user.role not in ("officer", "dept_head", "admin", "super_admin"):
+def officer_queue(
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: AuthUser = Depends(get_current_user),
+):
+    if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Officer access required")
-
-    query = db.query(Ticket).filter(Ticket.status.in_(["assigned", "in_progress", "reported"]))
-    # If a real officer UUID matches, filter to their assignments
-    try:
-        officer_uuid = uuid.UUID(current_user.id)
-        officer = db.query(Officer).filter(Officer.id == officer_uuid).first()
-        if officer:
-            query = query.filter(Ticket.assigned_officer_id == officer.id)
-    except ValueError:
-        pass
-
-    ticket_rows = query.order_by(Ticket.priority_score.desc(), Ticket.created_at.asc()).all()
-    return [tickets.serialize_ticket(t) for t in ticket_rows]
+    return tickets.officer_queue(db, current_user.role, current_user.id, limit, offset)
 
 
 # ── Officer management ───────────────────────────────────
@@ -508,7 +492,8 @@ def officer_queue(db: Session = Depends(get_db), current_user: AuthUser = Depend
 def list_officers(db: Session = Depends(get_db), current_user: AuthUser = Depends(get_current_user)):
     if current_user.role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Officer access required")
-    return officers.list_officers(db)
+    department = scope.own_department(db, current_user.id) if current_user.role == "dept_head" else None
+    return officers.list_officers(db, department)
 
 
 @app.post("/api/officers", response_model=OfficerOut, status_code=201)
@@ -530,7 +515,9 @@ def update_officer(
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    return officers.update_officer(db, officer_id, body.is_active, current_user.role, current_user.id)
+    return officers.update_officer(
+        db, officer_id, body.model_dump(), current_user.role, current_user.id
+    )
 
 
 @app.patch("/api/tickets/{ticket_id}/assign", response_model=TicketOut)

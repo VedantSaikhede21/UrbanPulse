@@ -115,8 +115,8 @@ def _create_ticket(client, test_citizen) -> dict:
             "category": "Roads & Potholes",
             "severity": "medium",
             "description": "Audit test ticket.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -147,16 +147,16 @@ def test_ticket_create_writes_audit(client, db_engine, test_citizen):
 
 def test_status_change_writes_audit(client, db_engine, test_citizen, test_staff):
     created = _create_ticket(client, test_citizen)
-    officer_token = _mint_token(test_staff["officer"], "officer.demo@bbmp.gov.in", "officer")
+    head_token = _mint_token(test_staff["dept_head"], "dept.demo@bbmp.gov.in", "dept_head")
 
     res = client.patch(
         f"/api/tickets/{created['id']}/status",
-        headers=_auth_headers(officer_token),
+        headers=_auth_headers(head_token),
         json={"status": "in_progress"},
     )
     assert res.status_code == 200
 
-    rows = _audit_rows(db_engine, test_staff["officer"])
+    rows = _audit_rows(db_engine, test_staff["dept_head"])
     change = next(r for r in rows if r["action"] == "ticket.status_change" and r["record_id"] == created["id"])
     assert change["details"] == {"from": "reported", "to": "in_progress"}
 

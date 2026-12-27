@@ -100,6 +100,12 @@ def cleanup(db_engine, test_citizen):
         )
 
 
+@pytest.fixture(autouse=True)
+def _any_location(monkeypatch):
+    """These wards are synthetic and lie outside the service area."""
+    monkeypatch.setattr("app.services.tickets.is_valid_point", lambda lat, lng: True)
+
+
 def _auth_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

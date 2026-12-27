@@ -116,8 +116,8 @@ def _create_ticket(client, identities) -> dict:
             "category": "Roads & Potholes",
             "severity": "medium",
             "description": "Officer assignment test ticket.",
-            "latitude": 12.9715,
-            "longitude": 77.5945,
+            "latitude": 19.0330,
+            "longitude": 73.0650,
             "status": "reported",
             "priority_score": 2,
         },
@@ -165,7 +165,7 @@ def test_officer_cannot_create_officer(client, identities):
     assert res.status_code == 403
 
 
-def test_officer_can_assign_ticket(client, identities, created_officer_ids):
+def test_officer_cannot_assign_ticket(client, identities, created_officer_ids):
     ticket = _create_ticket(client, identities)
     officer = _create_officer(client, identities, created_officer_ids)
 
@@ -174,8 +174,7 @@ def test_officer_can_assign_ticket(client, identities, created_officer_ids):
         headers=_auth_headers(_officer_token(identities)),
         json={"officer_id": officer["id"]},
     )
-    assert res.status_code == 200
-    assert res.json()["assigned_officer_id"] == officer["id"]
+    assert res.status_code == 403
 
 
 def test_admin_can_create_and_list_officers(client, identities, created_officer_ids):
@@ -193,7 +192,7 @@ def test_assign_missing_ticket_returns_404(client, identities, created_officer_i
     officer = _create_officer(client, identities, created_officer_ids)
     res = client.patch(
         f"/api/tickets/{uuid.uuid4()}/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": officer["id"]},
     )
     assert res.status_code == 404
@@ -203,7 +202,7 @@ def test_assign_malformed_ticket_id_returns_404(client, identities, created_offi
     officer = _create_officer(client, identities, created_officer_ids)
     res = client.patch(
         "/api/tickets/not-a-uuid/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": officer["id"]},
     )
     assert res.status_code == 404
@@ -213,7 +212,7 @@ def test_assign_nonexistent_officer_returns_404(client, identities):
     ticket = _create_ticket(client, identities)
     res = client.patch(
         f"/api/tickets/{ticket['id']}/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": str(uuid.uuid4())},
     )
     assert res.status_code == 404
@@ -230,7 +229,7 @@ def test_assign_inactive_officer_returns_400(client, identities, created_officer
 
     res = client.patch(
         f"/api/tickets/{ticket['id']}/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": officer["id"]},
     )
     assert res.status_code == 400
@@ -255,7 +254,7 @@ def test_assignment_persists_and_appears_in_officer_queue(client, identities, cr
 
     res = client.patch(
         f"/api/tickets/{ticket['id']}/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": officer["id"]},
     )
     assert res.status_code == 200
@@ -273,7 +272,7 @@ def test_assignment_emits_audit(client, db_engine, identities, created_officer_i
 
     res = client.patch(
         f"/api/tickets/{ticket['id']}/assign",
-        headers=_auth_headers(_officer_token(identities)),
+        headers=_auth_headers(_admin_token(identities)),
         json={"officer_id": officer["id"]},
     )
     assert res.status_code == 200

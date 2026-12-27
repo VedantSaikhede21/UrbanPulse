@@ -22,7 +22,10 @@ class CreateOfficerRequest(BaseModel):
 
 
 class UpdateOfficerRequest(BaseModel):
-    is_active: bool
+    is_active: Optional[bool] = None
+    role: Optional[str] = None
+    department: Optional[str] = None
+    name: Optional[str] = None
 
 
 class AssignTicketRequest(BaseModel):
