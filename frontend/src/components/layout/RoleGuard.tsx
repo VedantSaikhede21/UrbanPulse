@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { Spinner } from '../ui/kit';
 import { useAuth } from '../../context/AuthContext';
 import { rememberReturnTo, sessionHasEnded } from '../../lib/auth';
 import type { UserRole } from '../../lib/auth';
@@ -10,29 +11,18 @@ interface Props {
   children: React.ReactNode;
 }
 
-export const Loading: React.FC<{ label?: string }> = ({ label = 'Loading your workspace…' }) => (
-  <div className="flex min-h-[50vh] items-center justify-center" role="status" aria-busy="true">
-    <div className="flex items-center gap-3 text-sm text-gray-400">
-      <span className="w-5 h-5 rounded-full border-2 border-brand-lime/30 border-t-brand-lime animate-spin" />
-      {label}
-    </div>
-  </div>
-);
+export const Loading: React.FC<{ label?: string }> = ({ label = 'Loading your pages' }) => <Spinner label={label} />;
 
 /** The server did not say who this is, so no page is chosen for them. */
 export const ProfileError: React.FC = () => {
   const { profileError, refreshProfile, signOut } = useAuth();
   return (
-    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4 p-6 text-center" role="alert">
-      <h2 className="text-base font-semibold">We couldn&apos;t load your account</h2>
-      <p className="max-w-sm text-sm text-text-secondary">{profileError}</p>
+    <div className="mx-auto flex max-w-lg flex-col items-center px-5 py-24 text-center" role="alert">
+      <h1 className="text-[2.1rem]">We couldn&apos;t load your account</h1>
+      <p className="mb-6 mt-3 text-lg text-muted">{profileError}</p>
       <div className="flex gap-3">
-        <button type="button" onClick={refreshProfile} className="focus-ring px-4 py-2 bg-brand-lime text-background font-semibold text-xs rounded">
-          Try again
-        </button>
-        <button type="button" onClick={signOut} className="focus-ring px-4 py-2 border border-border-default text-xs rounded">
-          Sign out
-        </button>
+        <button type="button" onClick={refreshProfile} className="btn btn-main">Try again</button>
+        <button type="button" onClick={signOut} className="btn">Sign out</button>
       </div>
     </div>
   );
@@ -83,11 +73,11 @@ export const RoleGuard: React.FC<Props> = ({ allow, children }) => {
 
 export function homeForRole(role: UserRole | null): string {
   switch (role) {
-    case 'citizen':     return '/citizen';
-    case 'officer':     return '/officer';
-    case 'dept_head':   return '/dept';
-    case 'admin':       return '/admin/city-analytics';
+    case 'citizen': return '/citizen';
+    case 'officer': return '/officer';
+    case 'dept_head': return '/dept';
+    case 'admin': return '/admin/city-analytics';
     case 'super_admin': return '/super-admin';
-    default:            return '/';
+    default: return '/';
   }
 }

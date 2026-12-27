@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Modal, fieldClass } from '../../pages/dept/ui';
+import { Modal, fieldClass } from '../ui/kit';
 
 interface Item {
   path: string;
@@ -62,12 +62,12 @@ export const CommandPalette: React.FC<{ items: Item[] }> = ({ items }) => {
             aria-selected={i === active}
             onMouseEnter={() => setActive(i)}
             onClick={() => go(item)}
-            className={`cursor-pointer rounded px-3 py-2 text-sm ${i === active ? 'bg-brand-soft text-brand-lime' : 'text-text-secondary'}`}
+            className={`cursor-pointer rounded-lg px-3.5 py-2.5 ${i === active ? 'bg-forest text-paper' : ''}`}
           >
             {item.label}
           </li>
         ))}
-        {matches.length === 0 && <li className="px-3 py-2 text-xs text-text-tertiary">No page matches.</li>}
+        {matches.length === 0 && <li className="px-3.5 py-2.5 text-muted">No page matches.</li>}
       </ul>
     </Modal>
   );
