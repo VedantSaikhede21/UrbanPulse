@@ -38,7 +38,10 @@ class Ward:
     # boundary polygon. Kept alongside the WKT so tests and analytics can reason
     # about a ward without parsing geometry.
     bounds: Tuple[float, float, float, float]
-    uhs_score: float
+    #: Who is responsible for civic complaints here, and their toll-free lines.
+    civic_body: str
+    helplines: Tuple[str, ...]
+    note: str = ""
 
     @property
     def wkt(self) -> str:
@@ -69,24 +72,34 @@ CITY_GEOCODE_VIEWBOX: str = os.getenv(
 )
 
 
-#: The serviced wards. These three rectangles tile a contiguous block of
-#: Navi Mumbai so the spatial join in `analytics.py` resolves every seeded
-#: ticket to exactly one ward.
+#: Helpline sources, checked December 2026:
+#: PMC 1800227701 - header of panvelcorporation.maharashtra.gov.in.
+#: NMMC 1800222309/10 - Free Press Journal, 25 June 2026 (NMMC control room).
+_NMMC_LINES = ("1800222309", "1800222310")
+_PMC_LINES = ("1800227701",)
+
+#: The serviced areas. The rectangles are rough approximations, not official
+#: ward boundaries, and tile a block of the city so the spatial join resolves a
+#: ticket to at most one of them.
 WARDS: Tuple[Ward, ...] = (
     Ward(
         name="Kharghar",
         bounds=(73.0400, 19.0250, 73.0850, 19.0650),
-        uhs_score=88.5,
+        civic_body="Panvel Municipal Corporation",
+        helplines=_PMC_LINES,
     ),
     Ward(
         name="Vashi & Nerul",
         bounds=(72.9900, 19.0250, 73.0400, 19.0650),
-        uhs_score=94.2,
+        civic_body="Navi Mumbai Municipal Corporation",
+        helplines=_NMMC_LINES,
     ),
     Ward(
         name="Taloja & Karanjade",
         bounds=(73.0400, 18.9850, 73.0850, 19.0250),
-        uhs_score=72.1,
+        civic_body="Panvel Municipal Corporation",
+        helplines=_PMC_LINES,
+        note="Karanjade is a CIDCO node that may not be under the corporation; check with CIDCO.",
     ),
 )
 
