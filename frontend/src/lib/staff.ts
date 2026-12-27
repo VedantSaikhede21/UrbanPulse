@@ -102,7 +102,7 @@ export function byUrgency(a: Ticket, b: Ticket): number {
     || a.created_at.localeCompare(b.created_at);
 }
 
-export const priorityLevel = (score: number) => (score >= 3 ? 'high' : score === 2 ? 'medium' : 'low');
+export const priorityLevel = (score: number) => (score >= 3 ? 'High' : score === 2 ? 'Medium' : 'Low');
 
 export const shortId = (id: string) => `#${id.slice(0, 8)}`;
 

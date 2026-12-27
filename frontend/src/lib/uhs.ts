@@ -21,8 +21,8 @@ export function avgUhs(wards: { uhs_score: number | null }[]): number | null {
 
 /** The "Critical" line matches the backend's alert threshold. */
 export function uhsBand(score: number | null) {
-  if (score === null) return { label: 'Not enough reports yet', text: 'text-text-tertiary', bar: 'bg-border-default', badge: 'none' };
-  if (score >= 80) return { label: 'Healthy', text: 'text-status-resolved', bar: 'bg-status-resolved', badge: 'healthy' };
-  if (score >= 50) return { label: 'Needs attention', text: 'text-status-progress', bar: 'bg-status-progress', badge: 'moderate' };
-  return { label: 'Critical', text: 'text-status-escalated', bar: 'bg-status-escalated', badge: 'critical' };
+  if (score === null) return { label: 'Not enough reports yet', critical: false };
+  if (score >= 80) return { label: 'Healthy', critical: false };
+  if (score >= 50) return { label: 'Needs attention', critical: false };
+  return { label: 'Critical', critical: true };
 }

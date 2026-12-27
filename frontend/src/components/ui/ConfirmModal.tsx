@@ -1,5 +1,4 @@
-import React, { useEffect, useRef } from 'react';
-import { X, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './Button';
 
@@ -18,12 +17,6 @@ export interface ConfirmModalProps {
   cancelLabel?: string;
   confirmLoading?: boolean;
 }
-
-const variantConfig: Record<ConfirmVariant, { icon: React.ElementType; iconColor: string; iconBg: string }> = {
-  danger: { icon: AlertCircle, iconColor: 'text-status-escalated', iconBg: 'bg-status-escalated/10' },
-  warning: { icon: AlertTriangle, iconColor: 'text-status-progress', iconBg: 'bg-status-progress/10' },
-  info: { icon: Info, iconColor: 'text-status-new', iconBg: 'bg-status-new/10' },
-};
 
 const sizeStyles: Record<ConfirmSize, string> = {
   sm: 'max-w-sm',
@@ -100,8 +93,6 @@ export function ConfirmModal({
 
   if (!isOpen) return null;
 
-  const { icon: Icon, iconColor, iconBg } = variantConfig[variant];
-
   const modalContent = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-4"
@@ -111,55 +102,20 @@ export function ConfirmModal({
       aria-describedby="confirm-modal-description"
     >
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm animate-fade-in"
+        className="fixed inset-0 animate-fade-in bg-ink/55"
         onClick={close}
         aria-hidden="true"
       />
       <div
         ref={modalRef}
         tabIndex={-1}
-        className={`
-          relative w-full ${sizeStyles[size]} bg-surface-raised border border-border-default rounded-lg
-          shadow-xl p-6 animate-scale-in
-        `}
+        className={`relative w-full ${sizeStyles[size]} animate-rise rounded-2xl bg-paper p-7 shadow-float`}
       >
-        <div className="flex items-start gap-4">
-          <div className={`flex-shrink-0 w-12 h-12 rounded-full flex items-center justify-center ${iconBg}`}>
-            <Icon size={24} className={iconColor} aria-hidden="true" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h2 id="confirm-modal-title" className="text-body font-semibold text-text-primary">
-              {title}
-            </h2>
-            <p id="confirm-modal-description" className="text-body-sm text-text-secondary mt-1.5">
-              {description}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-shrink-0 text-text-tertiary hover:text-text-primary transition-colors rounded-md p-1"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 mt-6">
-          <Button
-            variant="ghost"
-            size="md"
-            onClick={onClose}
-            disabled={confirmLoading}
-          >
-            {cancelLabel}
-          </Button>
-          <Button
-            variant={variant === 'danger' ? 'destructive' : 'primary'}
-            size="md"
-            onClick={onConfirm}
-            loading={confirmLoading}
-          >
+        <h2 id="confirm-modal-title" className="text-[1.75rem]">{title}</h2>
+        <p id="confirm-modal-description" className="mt-3 text-muted">{description}</p>
+        <div className="mt-7 flex items-center justify-end gap-3">
+          <Button variant="ghost" onClick={onClose} disabled={confirmLoading}>{cancelLabel}</Button>
+          <Button variant={variant === 'danger' ? 'destructive' : 'primary'} onClick={onConfirm} loading={confirmLoading}>
             {confirmLabel}
           </Button>
         </div>

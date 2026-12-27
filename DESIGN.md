@@ -5,6 +5,16 @@
 > **Stack:** React 18 + Tailwind CSS v3 + Framer Motion + Lucide Icons
 > **Primary Fonts:** Inter (sans), Fraunces (serif/display), JetBrains Mono (code)
 
+> **The look described below (black and lime) was replaced on 2026-12-27.** What holds now:
+>
+> - **Colors, only these:** forest `#0B5A3C`, pink `#F2709C` (always with dark text; petal `#FF8FB2` on forest), sage `#9DB79A`, sage white `#F3F6EF`, and ink `#08231A` for text. Sky blue appears only in pictures of the sky. The tokens are in `frontend/tailwind.config.js`.
+> - **Balance:** about 60% ground, 30% text and pictures, 10% pink. One pink button per page.
+> - **Type:** Gloock for page titles and large figures, Anek Latin for everything else.
+> - **Parts:** pages are built from `frontend/src/components/ui/kit.tsx`, with hairlines instead of cards. A page title states the finding, such as "4 reports are waiting for an officer".
+> - **Status:** a ring that fills up as a report moves along, always next to words, and the same ring on maps. Late work gets pink behind dark words.
+> - **The pink dot** marks where you are: in menus, on the journey line and in the officer's queue.
+> - **Motion:** every animation has a reduced-motion version.
+
 ---
 
 ## Design Philosophy

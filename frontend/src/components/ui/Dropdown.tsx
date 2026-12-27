@@ -228,14 +228,7 @@ function DropdownTriggerComponent({ children, className = '', 'aria-label': aria
       aria-haspopup="menu"
       aria-expanded={isOpen}
       aria-label={ariaLabel}
-      className={`
-        inline-flex items-center gap-2 px-3 py-2 bg-surface-card border border-border-default rounded-lg
-        text-body-sm text-text-primary
-        hover:bg-surface-hover hover:border-border-hover
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-lime focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base
-        transition-all duration-150
-        ${className}
-      `}
+      className={`field !w-auto inline-flex items-center justify-between gap-3 ${className}`}
     >
       {children}
       <ChevronDown size={14} className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
@@ -261,12 +254,7 @@ function DropdownMenuComponent({ children, className = '', minWidth = '160px', m
     <div
       ref={menuRef}
       role="menu"
-      className={`
-        fixed z-[100] overflow-y-auto
-        bg-surface-elevated border border-border-default rounded-lg shadow-md p-1
-        animate-fade-in scrollbar-thin
-        ${className}
-      `}
+      className={`fixed z-[100] animate-fade-in overflow-y-auto rounded-xl border border-line bg-card p-1.5 shadow-float scrollbar-thin ${className}`}
       style={{ minWidth, maxHeight }}
       tabIndex={-1}
     >
@@ -307,18 +295,11 @@ function DropdownItemComponent({ value, children, disabled, className = '', icon
       disabled={disabled}
       aria-disabled={disabled}
       aria-checked={isSelected}
-      className={`
-        w-full flex items-center gap-2 px-3 py-2 text-body-sm text-text-primary
-        rounded-md transition-colors duration-100
-        hover:bg-surface-hover focus:bg-surface-hover focus:outline-none
-        ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
-        ${isSelected ? 'bg-brand-soft text-brand-lime' : ''}
-        ${className}
-      `}
+      className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 hover:bg-sage/25 focus:bg-sage/25 disabled:cursor-not-allowed disabled:opacity-50 ${isSelected ? 'font-semibold' : ''} ${className}`}
     >
       {icon && <span className="flex-shrink-0 w-4 h-4">{icon}</span>}
       <span className="flex-1 text-left">{children}</span>
-      {isSelected && <Check size={14} className="text-brand-lime flex-shrink-0" aria-hidden="true" />}
+      {isSelected && <Check size={14} className="text-forest flex-shrink-0" aria-hidden="true" />}
     </button>
   );
 }
@@ -335,7 +316,7 @@ function DropdownSectionComponent({ label, children, className = '' }: DropdownS
   return (
     <div className={className}>
       {label && (
-        <div className="px-3 py-1.5 text-overline font-medium text-text-tertiary uppercase tracking-wider">
+        <div className="px-3 py-1.5 text-sm font-medium text-muted">
           {label}
         </div>
       )}
@@ -358,7 +339,7 @@ export interface DropdownSeparatorProps {
 }
 
 function DropdownSeparatorComponent({ className = '' }: DropdownSeparatorProps) {
-  return <hr className={`border-t border-border-subtle my-1 ${className}`} role="separator" aria-hidden="true" />;
+  return <hr className={`border-t border-line my-1 ${className}`} role="separator" aria-hidden="true" />;
 }
 
 DropdownSeparatorComponent.displayName = 'DropdownSeparator';

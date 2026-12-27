@@ -1,5 +1,5 @@
 import React, { useRef, useState, useCallback } from 'react';
-import { Upload, X, FileAudio, File, AlertCircle } from 'lucide-react';
+import { Camera, X, FileAudio, File } from 'lucide-react';
 import { formatFileSize, getFileKind, isHeic, toJpeg, validateFile, ACCEPT_STRING, type FileKind } from '../../utils/file';
 
 export type UploadState = 'local' | 'uploading' | 'uploaded' | 'failed';
@@ -41,9 +41,9 @@ const FileCard: React.FC<{
     <div
       ref={cardRef}
       tabIndex={tabIndex ?? -1}
-      className="relative group bg-panel-card border border-panel-border rounded-lg overflow-hidden animate-fade-in-up outline-none focus-visible:ring-1 focus-visible:ring-brand-lime"
+      className="relative group overflow-hidden rounded-xl border border-line bg-card animate-rise outline-none"
     >
-      <div className="aspect-video overflow-hidden bg-black">
+      <div className="aspect-video overflow-hidden bg-ink">
         {file.kind === 'image' && (
           <img src={file.preview} alt={file.name} className="w-full h-full object-cover" />
         )}
@@ -51,15 +51,15 @@ const FileCard: React.FC<{
           <video src={file.preview} controls className="w-full h-full object-contain" />
         )}
         {file.kind === 'audio' && (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-panel-bg p-2">
-            <FileAudio size={28} className="text-brand-lime shrink-0" />
+          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-paper p-2">
+            <FileAudio size={28} className="text-forest shrink-0" />
             <audio src={file.preview} controls className="w-full h-8 max-w-full" />
           </div>
         )}
         {file.kind === 'unknown' && (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-panel-bg">
-            <File size={28} className="text-gray-500" />
-            <span className="text-[10px] text-gray-500 font-mono">Unknown</span>
+          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-paper">
+            <File size={28} className="text-muted" />
+            <span className="text-sm text-muted">Unknown</span>
           </div>
         )}
       </div>
@@ -68,16 +68,16 @@ const FileCard: React.FC<{
         <button
           type="button"
           onClick={() => onRemove(file.id)}
-          className="absolute top-1.5 right-1.5 bg-black/60 text-white rounded-full p-1 hover:bg-black focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-lime"
+          className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-ink text-paper hover:bg-forest"
           aria-label={`Remove ${file.name}`}
         >
-          <X size={12} />
+          <X size={18} />
         </button>
       )}
 
-      <div className="p-2 space-y-0.5">
-        <p className="text-[10px] text-gray-300 truncate leading-tight" title={file.name}>{file.name}</p>
-        <p className="text-[10px] text-gray-500 font-mono">{formatFileSize(file.size)}</p>
+      <div className="flex items-baseline justify-between gap-4 px-4 py-2.5">
+        <p className="truncate" title={file.name}>{file.name}</p>
+        <p className="shrink-0 text-sm text-muted">{formatFileSize(file.size)}</p>
       </div>
     </div>
   );
@@ -248,13 +248,12 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         role="button"
         aria-label={dragOver ? 'Drop files here' : 'Upload files'}
         className={`
-          border-2 border-dashed rounded-lg p-8 sm:p-10 text-center transition-all duration-200 outline-none
+          flex min-h-[260px] flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-colors
           ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
           ${dragOver
-            ? 'border-brand-lime bg-brand-soft scale-[1.01]'
-            : 'border-panel-border/80 hover:border-brand-lime/20 hover:bg-panel-card/50'
+            ? 'border-forest bg-sage/30'
+            : 'border-sage bg-card hover:border-forest'
           }
-          ${!disabled ? 'focus-visible:border-brand-lime focus-visible:bg-brand-soft' : ''}
         `}
       >
         <input
@@ -267,16 +266,10 @@ export const FileUpload: React.FC<FileUploadProps> = ({
           onChange={handleInputChange}
           disabled={disabled}
         />
-        <Upload className="mx-auto text-gray-500 mb-3" size={36} />
-        <h3 className="font-serif italic font-bold text-base mb-1">
-          {dragOver ? 'Drop files here' : 'Capture or Upload Evidence'}
-        </h3>
-        <p className="text-gray-500 text-xs max-w-sm mx-auto mb-4">
-          Drag & drop files here, or click to browse.
-          Supports images (JPG, PNG, WEBP), video (MP4, MOV, WEBM), and audio (MP3, WAV, M4A, OGG).
-        </p>
-        <p className="text-gray-600 text-[10px] font-mono">
-          Max {maxFiles} file{maxFiles !== 1 ? 's' : ''}, {maxSizeMB}MB each
+        <Camera size={34} strokeWidth={1.6} className="mb-4 text-forest" aria-hidden="true" />
+        <p className="text-xl font-semibold">{dragOver ? 'Drop it here' : 'Choose a photo, or drop it here'}</p>
+        <p className="mt-2 max-w-sm text-muted">
+          A video or a sound file works too. {maxFiles > 1 ? `Up to ${maxFiles} files, ` : 'Up to '}{maxSizeMB} MB{maxFiles > 1 ? ' each' : ''}.
         </p>
       </div>
 
@@ -289,8 +282,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         {errors.length > 0 && (
           <div className="space-y-1">
             {errors.map(err => (
-              <p key={err.id} className="text-status-escalated text-[10px] font-mono flex items-center gap-1.5">
-                <AlertCircle size={10} className="shrink-0" />
+              <p key={err.id} className="w-fit marked">
                 {err.message}
               </p>
             ))}
@@ -300,7 +292,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
       {value.length > 0 && (
         <div
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"
+          className={multi ? 'grid grid-cols-2 gap-3 md:grid-cols-4' : ''}
           role="list"
           aria-label={`${value.length} file${value.length !== 1 ? 's' : ''} attached`}
         >
@@ -312,11 +304,6 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         </div>
       )}
 
-      {value.length > 0 && (
-        <p className="text-[10px] text-gray-500 font-mono text-right" aria-live="polite">
-          {value.length} file{value.length !== 1 ? 's' : ''} attached
-        </p>
-      )}
     </div>
   );
 };

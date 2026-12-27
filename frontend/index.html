@@ -4,25 +4,24 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/urbanpulse-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>UrbanPulse AI — AI-Powered Civic Triage</title>
+    <title>UrbanPulse</title>
     <meta name="description" content="UrbanPulse AI is a multi-agent civic infrastructure platform that classifies, prioritizes, deduplicates, and assigns civic issues to the right department automatically." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&family=Anek+Latin:wght@400..700&family=Gloock&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400..700&family=Gloock&display=swap" rel="stylesheet">
     <style>
       /* The home page opens on a blue sky, so its splash screen is blue too. */
       html.is-home #app-splash { background: #A9D2F0 !important; }
       html.is-home #app-splash > svg, html.is-home #app-splash > p { display: none; }
-      html.is-home .up-splash-dot { background: #F2709C !important; }
     </style>
     <script>if (location.pathname === '/') document.documentElement.classList.add('is-home');</script>
   </head>
-  <body class="bg-background text-foreground antialiased selection:bg-brand-lime selection:text-background min-h-screen">
+  <body class="min-h-screen">
     <div id="root">
-      <div id="app-splash" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#0d0d0d;color:#f2f2f2;font-family:Inter,sans-serif;gap:24px;">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" width="48" height="48">
-          <path d="M4 28h8l6-18 8 36 6-24 4 12h8" stroke="#C6F135" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="36" cy="28" r="3" fill="#C6F135"/>
+      <div id="app-splash" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#F3F6EF;color:#08231A;font-family:'Anek Latin',sans-serif;gap:24px;">
+        <svg aria-hidden="true" width="56" height="43" viewBox="0 0 34 26">
+          <path d="M3 23A15 15 0 0 1 31 23" fill="none" stroke="#0B5A3C" stroke-width="3"/>
+          <circle cx="17" cy="7.5" r="5" fill="#F2709C"/>
         </svg>
         <style>
           /* Inlined on purpose: the bundle's stylesheet (and therefore the
@@ -40,11 +39,11 @@
           }
         </style>
         <div style="display:flex;gap:6px;">
-          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#C6F135;"></span>
-          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#C6F135;animation-delay:0.2s;"></span>
-          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#C6F135;animation-delay:0.4s;"></span>
+          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#F2709C;"></span>
+          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#F2709C;animation-delay:0.2s;"></span>
+          <span class="up-splash-dot" style="width:8px;height:8px;border-radius:50%;background:#F2709C;animation-delay:0.4s;"></span>
         </div>
-        <p style="color:#6b7280;font-size:12px;letter-spacing:0.1em;text-transform:uppercase;margin:0;">Loading UrbanPulse AI</p>
+        <p style="font-size:17px;margin:0;">Loading UrbanPulse</p>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
