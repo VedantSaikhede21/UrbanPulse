@@ -811,7 +811,7 @@
     <div class="callout">
       <div class="callout-title">🔒 Platform Security &amp; Data Privacy</div>
       <p class="callout-desc">
-        UrbanPulse AI implements secure role-based access control (RBAC) via Supabase Auth for municipal staff and citizens. The Vision Agent automatically runs redaction algorithms to blur faces and private license plates in uploaded photos before they are stored in encrypted Supabase Storage buckets. Furthermore, all agent state transitions are logged in an append-only database audit trail to prevent ticket tampering.
+        UrbanPulse AI implements secure role-based access control (RBAC) via Supabase Auth for municipal staff and citizens. Uploaded photos have their location metadata removed and are stored in a private Supabase Storage bucket. The public map leaves out contact details. Staff actions and each agent's decisions are logged with a time. Blurring faces and number plates is planned, not built.
       </p>
     </div>
 
