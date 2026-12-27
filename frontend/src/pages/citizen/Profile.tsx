@@ -9,6 +9,7 @@ import { useBreadcrumbs } from '../../hooks/useBreadcrumbs';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { apiFetch } from '../../lib/api';
 import type { Ticket } from '../../lib/types';
+import { LinkPhone } from './LinkPhone';
 
 
 export const Profile: React.FC = () => {
@@ -28,7 +29,7 @@ export const Profile: React.FC = () => {
       .then(data => { if (!cancelled) setMe(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +90,7 @@ export const Profile: React.FC = () => {
           ))}
         </dl>
       )}
+      {me && !me.phone && <LinkPhone onLinked={() => setAttempt(n => n + 1)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <motion.div
