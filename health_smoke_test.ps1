@@ -60,17 +60,16 @@ try {
 # Test API endpoints
 Write-Host "4. Testing API endpoints..."
 
-$allPassed = Test-Endpoint "$BackendUrl/api/tickets/near?latitude=12.9715&longitude=77.5945&radius_meters=1000" "Nearby tickets" '\[' -and $allPassed
+$allPassed = Test-Endpoint "$BackendUrl/api/tickets/near?latitude=19.0330&longitude=73.0298&radius_meters=1000" "Nearby tickets" '\[' -and $allPassed
 $allPassed = Test-Endpoint "$BackendUrl/api/analytics/wards" "Analytics wards" '\[' -and $allPassed
 
-# Demo seed (dev mode only)
+# Re-seeding wipes the database, so it must refuse a caller who is not signed in.
 try {
-    $response = Invoke-RestMethod -Uri "$BackendUrl/api/demo/seed" -Method Post -TimeoutSec 10 -ErrorAction Stop
-    if ($response.status -eq "ok") {
-        Write-Host "   ✅ Demo seed works (dev mode)" -ForegroundColor Green
-    }
+    Invoke-RestMethod -Uri "$BackendUrl/api/demo/seed" -Method Post -TimeoutSec 10 -ErrorAction Stop | Out-Null
+    Write-Host "   ❌ Demo seed ran for an anonymous caller" -ForegroundColor Red
+    $allPassed = $false
 } catch {
-    Write-Host "   ⚠️  Demo seed not available (production mode)" -ForegroundColor Yellow
+    Write-Host "   ✅ Demo seed refuses anonymous callers" -ForegroundColor Green
 }
 
 Write-Host ""
