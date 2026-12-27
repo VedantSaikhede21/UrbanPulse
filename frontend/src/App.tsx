@@ -1,12 +1,13 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, matchPath } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion, MotionConfig } from 'framer-motion';
 import { RoleLayout } from './components/layout/RoleLayout';
 import { PublicLayout } from './components/layout/PublicLayout';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import type { UserRole } from './lib/auth';
 import { ToastProvider } from './components/ui/Toast';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { RoleGuard } from './components/layout/RoleGuard';
+import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
 import { pageTransition, reducedPageTransition } from './lib/motion';
 import { KeyboardShortcutsHelp } from './components/ui/KeyboardShortcutsHelp';
 import NotFound from './pages/shared/NotFound';
@@ -40,6 +41,8 @@ const AgentMonitoring = lazy(() => import('./pages/super-admin/AgentMonitoring')
 const LiveAgentTrace = lazy(() => import('./pages/shared/LiveAgentTrace').then(m => ({ default: m.LiveAgentTrace })));
 const StaffRegister = lazy(() => import('./pages/auth/StaffRegister'));
 const PostLogin = lazy(() => import('./pages/auth/PostLogin'));
+const SignUp = lazy(() => import('./pages/auth/SignUp'));
+const StaffAccess = lazy(() => import('./pages/auth/StaffAccess'));
 const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'));
 const Settings = lazy(() => import('./pages/shared/Settings').then(m => ({ default: m.Settings })));
@@ -52,8 +55,36 @@ const fallback = (
   </div>
 );
 
-/** Route prefixes that render inside the authenticated RoleLayout shell. */
-const AUTH_PREFIXES = ['/citizen', '/officer', '/dept', '/admin', '/super-admin'];
+const EVERYONE: UserRole[] = ['citizen', 'officer', 'dept_head', 'admin', 'super_admin'];
+const STAFF: UserRole[] = ['officer', 'dept_head', 'admin', 'super_admin'];
+const HEADS: UserRole[] = ['dept_head', 'admin', 'super_admin'];
+const MANAGERS: UserRole[] = ['admin', 'super_admin'];
+
+/** Pages that need sign-in, rendered inside the RoleLayout shell. */
+const APP_ROUTES: [path: string, allow: UserRole[], page: React.ReactElement][] = [
+  ['/citizen', ['citizen'], <CitizenDashboard />],
+  ['/citizen/dashboard', ['citizen'], <CitizenDashboard />],
+  ['/citizen/report', ['citizen'], <ReportIssue />],
+  ['/citizen/report/:id', ['citizen'], <ReportDetail />],
+  ['/citizen/ward-health', ['citizen'], <WardHealth />],
+  ['/citizen/profile', ['citizen'], <Profile />],
+  ['/citizen/notifications', ['citizen'], <Notifications />],
+  ['/officer', STAFF, <OfficerQueue />],
+  ['/officer/queue', STAFF, <OfficerQueue />],
+  ['/officer/profile', STAFF, <OfficerProfile />],
+  ['/dept', HEADS, <DepartmentDashboard />],
+  ['/dept/analytics', HEADS, <DepartmentAnalytics />],
+  ['/dept/officers', HEADS, <OfficerManagement />],
+  ['/admin/city-analytics', MANAGERS, <CityAnalytics />],
+  ['/admin/incident-map', MANAGERS, <IncidentMap />],
+  ['/admin/escalation', MANAGERS, <EscalationMonitor />],
+  ['/super-admin', ['super_admin'], <AdminDashboard />],
+  ['/super-admin/users', ['super_admin'], <UserManagement />],
+  ['/super-admin/routing', ['super_admin'], <RoutingConfig />],
+  ['/super-admin/audit', ['super_admin'], <AuditLog />],
+  ['/super-admin/monitoring', ['super_admin'], <AgentMonitoring />],
+  ['/settings', EVERYONE, <Settings />],
+];
 
 const App: React.FC = () => {
   return (
@@ -84,16 +115,16 @@ function PublicRoutes() {
   const prefersReducedMotion = useReducedMotion();
   const transition = prefersReducedMotion ? reducedPageTransition : pageTransition;
 
-  const PUBLIC_PATHS = ['/', '/about', '/public-map', '/support', '/settings'];
-  const isPublicRoute =
-    PUBLIC_PATHS.includes(location.pathname) ||
-    location.pathname.startsWith('/auth/') ||
-    location.pathname.startsWith('/trace') ||
-    location.pathname.startsWith('/citizen/processing/') ||
-    // An unknown URL belongs in the public shell. Without this, a mistyped link
-    // dropped an anonymous visitor into the authenticated sidebar ("Guest
-    // Mode", "City UHS") instead of the 404 page and the public navigation.
-    !AUTH_PREFIXES.some(prefix => location.pathname.startsWith(prefix));
+  const { user } = useAuth();
+
+  // Everything else, unknown addresses included, gets the public shell. The
+  // trace pages are public too, but keep the sidebar for someone signed in.
+  const isTrace = location.pathname === '/trace' || location.pathname.startsWith('/shared/trace/');
+  const isAppRoute =
+    location.pathname === '/admin' ||
+    APP_ROUTES.some(([path]) => matchPath(path, location.pathname)) ||
+    (isTrace && !!user);
+  const isPublicRoute = !isAppRoute;
 
   if (isPublicRoute) {
     return (
@@ -104,16 +135,17 @@ function PublicRoutes() {
               <Route path="/" element={<Landing />} />
               <Route path="/about" element={<About />} />
               <Route path="/public-map" element={<PublicMap />} />
-              <Route path="/auth/citizen-login" element={<CitizenLogin />} />
-              <Route path="/auth/staff-login" element={<StaffLogin />} />
+              <Route path="/auth/citizen-login" element={<GuestOnly><CitizenLogin /></GuestOnly>} />
+              <Route path="/auth/staff-login" element={<GuestOnly><StaffLogin /></GuestOnly>} />
+              <Route path="/auth/sign-up" element={<GuestOnly><SignUp /></GuestOnly>} />
+              <Route path="/auth/staff-access" element={<StaffAccess />} />
               <Route path="/auth/staff-register" element={<StaffRegister />} />
               <Route path="/auth/forgot-password" element={<ForgotPassword />} />
               <Route path="/auth/reset-password" element={<ResetPassword />} />
               <Route path="/auth/post-login" element={<PostLogin />} />
-              <Route path="/citizen/processing/:ticketId" element={<ProcessingPage />} />
+              <Route path="/citizen/processing/:ticketId" element={<RoleGuard allow={EVERYONE}><ProcessingPage /></RoleGuard>} />
               <Route path="/trace" element={<LiveAgentTrace />} />
               <Route path="/shared/trace/:ticketId" element={<LiveAgentTrace />} />
-              <Route path="/settings" element={<Settings />} />
               <Route path="/support" element={<Support />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
@@ -129,27 +161,12 @@ function PublicRoutes() {
         <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={location.pathname}>
           <Suspense fallback={fallback}>
             <Routes location={location} key={location.pathname}>
-              <Route path="/citizen" element={<RoleGuard allow={['citizen']}><CitizenDashboard /></RoleGuard>} />
-              <Route path="/citizen/dashboard" element={<RoleGuard allow={['citizen']}><CitizenDashboard /></RoleGuard>} />
-              <Route path="/citizen/report" element={<RoleGuard allow={['citizen']}><ReportIssue /></RoleGuard>} />
-              <Route path="/citizen/report/:id" element={<RoleGuard allow={['citizen']}><ReportDetail /></RoleGuard>} />
-              <Route path="/citizen/ward-health" element={<RoleGuard allow={['citizen']}><WardHealth /></RoleGuard>} />
-              <Route path="/citizen/profile" element={<RoleGuard allow={['citizen']}><Profile /></RoleGuard>} />
-              <Route path="/citizen/notifications" element={<RoleGuard allow={['citizen']}><Notifications /></RoleGuard>} />
-              <Route path="/officer" element={<RoleGuard allow={['officer','dept_head','admin','super_admin']}><OfficerQueue /></RoleGuard>} />
-              <Route path="/officer/queue" element={<RoleGuard allow={['officer','dept_head','admin','super_admin']}><OfficerQueue /></RoleGuard>} />
-              <Route path="/officer/profile" element={<RoleGuard allow={['officer','dept_head','admin','super_admin']}><OfficerProfile /></RoleGuard>} />
-              <Route path="/dept" element={<RoleGuard allow={['dept_head','admin','super_admin']}><DepartmentDashboard /></RoleGuard>} />
-              <Route path="/dept/analytics" element={<RoleGuard allow={['dept_head','admin','super_admin']}><DepartmentAnalytics /></RoleGuard>} />
-              <Route path="/dept/officers" element={<RoleGuard allow={['dept_head','admin','super_admin']}><OfficerManagement /></RoleGuard>} />
-              <Route path="/admin/city-analytics" element={<RoleGuard allow={['admin','super_admin']}><CityAnalytics /></RoleGuard>} />
-              <Route path="/admin/escalation" element={<RoleGuard allow={['admin','super_admin']}><EscalationMonitor /></RoleGuard>} />
-              <Route path="/super-admin" element={<RoleGuard allow={['super_admin']}><AdminDashboard /></RoleGuard>} />
-              <Route path="/super-admin/users" element={<RoleGuard allow={['super_admin']}><UserManagement /></RoleGuard>} />
-              <Route path="/super-admin/routing" element={<RoleGuard allow={['super_admin']}><RoutingConfig /></RoleGuard>} />
-              <Route path="/super-admin/audit" element={<RoleGuard allow={['super_admin']}><AuditLog /></RoleGuard>} />
-              <Route path="/super-admin/monitoring" element={<RoleGuard allow={['super_admin']}><AgentMonitoring /></RoleGuard>} />
-              <Route path="/admin/:mapView" element={<RoleGuard allow={['admin','super_admin']}><IncidentMap /></RoleGuard>} />
+              {APP_ROUTES.map(([path, allow, page]) => (
+                <Route key={path} path={path} element={<RoleGuard allow={allow}>{page}</RoleGuard>} />
+              ))}
+              <Route path="/admin" element={<Navigate to="/admin/city-analytics" replace />} />
+              <Route path="/trace" element={<LiveAgentTrace />} />
+              <Route path="/shared/trace/:ticketId" element={<LiveAgentTrace />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
