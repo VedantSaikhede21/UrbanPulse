@@ -1,6 +1,7 @@
 import asyncio
 import json as _json
 import os
+import re
 import uuid
 from typing import Optional, List
 
@@ -22,11 +23,12 @@ from app.config import settings
 from app.db.session import get_db
 from app.db.models import Citizen, Officer, Ticket
 from app.logging import configure_logging
+from app.routers.access import router as access_router
 from app.routers.analytics import router as analytics_router
 from app.routers.agents import router as agents_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
-from app.services import agent_logs, audit, notifications, officers, pipeline, tickets
+from app.services import agent_logs, audit, notifications, officers, phone_link, pipeline, tickets
 from app.services.storage import get_storage
 from app.routers.health import router as health_router
 from app.schemas.auth import MeResponse
@@ -737,63 +739,43 @@ def get_me(current_user: AuthUser = Depends(get_current_user)):
 # ── Account Linking ───────────────────────────────────────
 
 class LinkPhoneRequest(BaseModel):
-    phone: str = Field(..., pattern=r"^\+?[1-9]\d{1,14}$", description="Phone number in E.164 format")
+    phone: str
+    code: Optional[str] = None  # leave out to have one sent
 
     @field_validator("phone")
     @classmethod
     def normalize_phone(cls, v: str) -> str:
-        """Normalize phone to E.164 format without leading +."""
-        v = v.strip()
-        if v.startswith("+"):
-            v = v[1:]
-        if v.startswith("whatsapp:"):
-            v = v[9:]
-        return v
+        """Normalize to "+<country code><number>", the form WhatsApp uses."""
+        v = re.sub(r"^whatsapp:|[\s\-()]", "", v.strip())
+        if not re.fullmatch(r"\+?[1-9]\d{7,14}", v):
+            raise ValueError("Enter the number with its country code, for example +91 98765 43210")
+        return "+" + v.lstrip("+")
 
 
 @app.post("/api/citizen/link-phone")
-def link_phone(
+@limiter.limit("5/minute")
+async def link_phone(
+    request: Request,
     body: LinkPhoneRequest,
     db: Session = Depends(get_db),
     current_user: AuthUser = Depends(get_current_user),
 ):
-    """Link a phone number to the current citizen account.
+    """Link a WhatsApp number to the current citizen account.
 
-    If the phone number belongs to an existing WhatsApp-only citizen,
-    that citizen's tickets and data are merged into the current account.
+    Without a code, sends one to the number. With the code, links it and brings
+    across the reports filed from that number.
     """
-    if current_user.role != "citizen" or current_user.id == "00000000-0000-0000-0000-000000000000":
+    if current_user.role != "citizen" or current_user.id == ANONYMOUS_USER_ID:
         raise HTTPException(status_code=403, detail="Only authenticated citizens can link phone numbers")
 
-    citizen_uuid = uuid.UUID(current_user.id)
-    citizen = db.query(Citizen).filter(Citizen.id == citizen_uuid).first()
+    citizen = db.query(Citizen).filter(Citizen.id == uuid.UUID(current_user.id)).first()
     if not citizen:
         raise HTTPException(status_code=404, detail="Citizen not found")
-
-    # Check if this phone is already linked to another citizen
-    existing = db.query(Citizen).filter(
-        Citizen.phone == body.phone,
-        Citizen.merged_into_id.is_(None),
-        Citizen.id != citizen_uuid
-    ).first()
-
-    if existing:
-        # Merge the existing WhatsApp citizen into this one
-        from app.auth.deps import _merge_citizens
-        merged = _merge_citizens(db, existing, citizen_uuid, citizen.email, {"name": citizen.name})
-        return {
-            "status": "merged",
-            "message": f"Linked phone and merged {merged.id} WhatsApp account",
-            "tickets_merged": True,
-        }
-
-    # No existing citizen with this phone - just update current citizen
     if citizen.phone:
         raise HTTPException(status_code=400, detail="Phone number already linked to this account")
-
-    citizen.phone = body.phone
-    db.commit()
-    return {"status": "linked", "message": "Phone number linked successfully"}
+    if not body.code:
+        return await phone_link.send_code(db, citizen.id, body.phone)
+    return phone_link.confirm(db, citizen, body.phone, body.code.strip())
 
 
 # ── Audit trail ─────────────────────────────────────────
