@@ -1,0 +1,339 @@
+import { Map as GlMap, Marker, MercatorCoordinate, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { AREAS, DATA, EDGES, HILLS, cityStyle } from './style';
+import { townLayer, type TownData, type TownLayer } from './town';
+
+export interface CityReport {
+  id: string;
+  lat: number;
+  lng: number;
+  /** 0 to 1, for the heat map. */
+  weight: number;
+  open: boolean;
+  late: boolean;
+  /** The drawing inside its mark: path data in a 24 by 24 box. */
+  icon: string;
+  /** Read out for the mark. */
+  label: string;
+}
+type Point = [number, number];
+interface Place { center: Point; zoom: number; bearing?: number }
+interface Group { key: string; reports: CityReport[]; at: Point; marker: Marker; el: HTMLButtonElement }
+type Data = [GeoJSON.FeatureCollection, TownData, Parameters<typeof townLayer>[1]];
+
+export const CITY: Place = { center: [73.052, 19.075], zoom: 10.9, bearing: 0 };
+export const TOWN: Place = { center: [73.0662, 19.0372], zoom: 16.9, bearing: -24 };
+const STREET = 16.9;
+/** Same as the layer's: from here on the buildings stand. */
+const POP = 16.1;
+
+let data: Promise<Data> | undefined;
+/** Fetched once for the whole visit. */
+export function loadCity(): Promise<Data> {
+  setWorkerUrl(workerUrl);
+  data ??= Promise.all([
+    ...['ground', 'kharghar', 'drives'].map(async name => {
+      const r = await fetch(`${DATA}${name}.json`);
+      if (!r.ok) throw new Error(`${name}: ${r.status}`);
+      return r.json();
+    }),
+    // The map draws its names with the page's fonts, so they have to be there first.
+    document.fonts.load('500 16px "Anek Latin"').catch(() => []),
+    document.fonts.load('24px Gloock').catch(() => []),
+  ]).then(all => all.slice(0, 3) as unknown as Data).catch(e => { data = undefined; throw e; });
+  return data;
+}
+
+const clamp = (v: number) => Math.min(1, Math.max(0, v));
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+/** Seen straight from above when far away, leaning over as the buildings rise. */
+const lean = (zoom: number) => 55 * smooth(clamp((zoom - 15) / 1.9)) + 7 * clamp((zoom - 16.9) / 1.4);
+/** The camera moves in jumps, as in a game: hold, leap, hold. */
+const leaps = (t: number, n: number) => {
+  const k = Math.min(n - 1, Math.floor(t * n)), f = t * n - k;
+  return (k + (Math.tanh((f - .5) * 9) / Math.tanh(4.5) + 1) / 2) / n;
+};
+const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] - b[1]) * 110650);
+const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
+
+function mark(reports: CityReport[]): HTMLButtonElement {
+  const el = document.createElement('button'), dot = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
+  el.type = 'button';
+  el.className = `city-mark${one ? '' : ' many'}${reports.some(r => r.late) ? ' late' : reports.some(r => r.open) ? '' : ' fixed'}`;
+  el.setAttribute('aria-label', one ? one.label : `${reports.length} reports here`);
+  if (one) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', one.icon);
+    svg.append(path);
+    dot.append(svg);
+  } else {
+    dot.textContent = String(reports.length);
+    el.style.setProperty('--size', `${Math.min(74, 38 + reports.length * 1.6)}px`);
+  }
+  el.append(dot);
+  return el;
+}
+
+interface Events {
+  /** Someone chose a mark (or nothing, when they chose the map). */
+  onChoose: (ids: string[]) => void;
+  /** Where the middle of the map is, in words. */
+  onPlace: (title: string, note: string) => void;
+  onPhotoTrouble: (failed: boolean) => void;
+  /** The graphics card dropped the map and gave it back: draw it anew. */
+  onLost: () => void;
+}
+
+/**
+ * The city map: flat with counted reports from far away, roads and building
+ * shapes closer by, and at street level the buildings of Kharghar pop up.
+ */
+export class CityEngine {
+  readonly map: GlMap;
+  private town: TownLayer;
+  private reports: CityReport[] = [];
+  private groups: Group[] = [];
+  private level = NaN;
+  private chosen: string[] = [];
+  private flight = 0;
+  /** Looking straight down, during a drop from the sky. */
+  private above = false;
+  private moving = true;
+  private onScreen: IntersectionObserver;
+  private quit = new AbortController();
+
+  constructor(private box: HTMLElement, [ground, town, drives]: Data, private events: Events) {
+    this.map = new GlMap({
+      container: box, style: cityStyle(ground), ...CITY, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
+      maxBounds: EDGES, attributionControl: { compact: true }, canvasContextAttributes: { antialias: true },
+      pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
+      transformCameraUpdate: ({ zoom }) => ({ pitch: this.above ? 0 : lean(zoom) }),
+    });
+    this.town = townLayer(town, drives, MercatorCoordinate, HILLS);
+    const { map } = this;
+    map.on('load', () => {
+      map.addLayer(this.town, 'heat');
+      this.nameBuildings(town);
+    });
+    map.on('zoom', () => this.sort());
+    map.on('move', () => this.tell());
+    map.on('click', () => events.onChoose([]));
+    map.on('error', e => { if ((e as { sourceId?: string }).sourceId === 'photo') events.onPhotoTrouble(true); else console.error(e.error); });
+    map.on('data', e => { if ((e as { sourceId?: string; tile?: unknown }).sourceId === 'photo' && (e as { tile?: unknown }).tile) events.onPhotoTrouble(false); });
+    map.on('webglcontextrestored', events.onLost);
+    this.listen();
+    this.onScreen = new IntersectionObserver(([seen]) => { this.town.asleep = !seen.isIntersecting; map.triggerRepaint(); });
+    this.onScreen.observe(box);
+    this.tell();
+  }
+
+  destroy() {
+    this.stop();
+    this.quit.abort();
+    this.onScreen.disconnect();
+    this.map.remove();
+  }
+
+  /**
+   * The wheel zooms once the mouse moves over the map. While someone is only
+   * scrolling the page past it, the page keeps scrolling.
+   */
+  private listen() {
+    const { box, map } = this, wheel = map.scrollZoom, signal = this.quit.signal;
+    box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) wheel.enable(); }, { signal });
+    box.addEventListener('pointerdown', () => { this.stop(); wheel.enable(); }, { signal, capture: true });
+    box.addEventListener('pointerleave', () => wheel.disable(), { signal });
+    window.addEventListener('scroll', () => wheel.disable(), { signal, passive: true });
+    box.addEventListener('wheel', e => {
+      if (!wheel.isEnabled()) return;
+      this.stop();
+      // Nothing further out to see: let the page have the wheel.
+      if (e.deltaY > 0 && map.getZoom() <= this.farthest() + .02) e.stopPropagation();
+    }, { signal, capture: true, passive: true });
+  }
+
+  /** The zoom at which the whole prepared area just fills the map. */
+  private farthest() {
+    const { clientWidth: w, clientHeight: h } = this.box;
+    const [west, south, east, north] = EDGES, a = MercatorCoordinate.fromLngLat([west, north]), b = MercatorCoordinate.fromLngLat([east, south]);
+    return Math.max(this.map.getMinZoom(), Math.log2(Math.max(w / (b.x - a.x), h / (b.y - a.y)) / 512));
+  }
+
+  setMoving(on: boolean) {
+    this.moving = on;
+    this.town.moving = on;
+    if (!on) this.stop();
+    this.map.triggerRepaint();
+  }
+
+  /** Runs now, or as soon as the map has its layers. */
+  private ready(act: () => void) {
+    if (this.map.getLayer('town')) act(); else this.map.once('load', act);
+  }
+
+  setPhoto(on: boolean) {
+    this.town.flat = !on;
+    this.ready(() => this.map.setLayoutProperty('photo', 'visibility', on ? 'visible' : 'none'));
+  }
+
+  setHeat(on: boolean) {
+    this.ready(() => this.map.setLayoutProperty('heat', 'visibility', on ? 'visible' : 'none'));
+  }
+
+  setReports(reports: CityReport[]) {
+    this.reports = reports;
+    this.level = NaN;
+    this.sort();
+    this.ready(() => this.map.getSource<GeoJSONSource>('heat')?.setData({
+      type: 'FeatureCollection',
+      features: reports.filter(r => r.open).map(r => ({ type: 'Feature', properties: { weight: r.weight }, geometry: { type: 'Point', coordinates: [r.lng, r.lat] } })),
+    }));
+  }
+
+  /** Marks the chosen reports on the map. */
+  setChosen(ids: string[]) {
+    this.chosen = ids;
+    for (const g of this.groups) g.el.classList.toggle('on', g.reports.some(r => ids.includes(r.id)));
+  }
+
+  /** Far away, reports close together show as one number, which splits as you zoom in. */
+  private sort() {
+    const { map } = this, next = Math.round(map.getZoom() * 2) / 2;
+    if (next === this.level) return;
+    const first = !this.groups.length;
+    this.level = next;
+    const reach = (next >= 15.5 ? 30 : 62) / (512 * 2 ** next / 360), sets: CityReport[][] = [];
+    for (const r of this.reports) {
+      const near = sets.find(s => { const m = middle(s); return Math.hypot(m[0] - r.lng, (m[1] - r.lat) * 1.06) < reach; });
+      if (near) near.push(r); else sets.push([r]);
+    }
+    const old = this.groups;
+    this.groups = sets.map(reports => {
+      const key = reports.map(r => `${r.id}${r.open}${r.late}${r.label}${r.lat}${r.lng}`).join();
+      const same = old.find(g => g.key === key);
+      if (same) return { ...same, reports };
+      const el = mark(reports), at = middle(reports);
+      el.addEventListener('click', e => { e.stopPropagation(); this.press(reports); });
+      const marker = new Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat(at).addTo(map);
+      const parent = old.find(g => reports.every(r => g.reports.some(o => o.id === r.id)));
+      if (!first && this.moving) {
+        const a = map.project(at), b = parent ? map.project(parent.at) : a;
+        el.firstElementChild!.animate(
+          [{ transform: `translate(${b.x - a.x}px,${b.y - a.y}px) scale(.4)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+          { duration: 420, easing: 'cubic-bezier(.3,1.5,.5,1)' },
+        );
+      }
+      return { key, reports, at, marker, el };
+    });
+    for (const g of old) if (!this.groups.some(n => n.marker === g.marker)) g.marker.remove();
+    this.setChosen(this.chosen);
+  }
+
+  private press(reports: CityReport[]) {
+    const at = middle(reports), apart = Math.max(...reports.map(r => metres([r.lng, r.lat], at)));
+    // Some share one spot and never come apart, so they open as a list.
+    if (reports.length === 1 || apart < 3 || this.map.getZoom() > 18.6) { this.events.onChoose(reports.map(r => r.id)); return; }
+    const wanted = Math.log2(120 / 512 * 360 / (apart / 105200));
+    this.slide({ center: at, zoom: Math.min(19, Math.max(this.map.getZoom() + 1.2, Math.min(wanted, this.map.getZoom() + 2.5))) });
+  }
+
+  private slide(to: Partial<Place>, duration = 900) {
+    this.stop();
+    this.map.easeTo({ ...to, duration: this.moving ? duration : 0, essential: true });
+  }
+
+  zoomBy(step: number) { this.slide({ zoom: this.map.getZoom() + step }, 500); }
+  turn() { this.slide({ bearing: this.map.getBearing() + 45 }); }
+
+  stop() {
+    this.flight++;
+    this.above = false;
+    this.map.getCanvas().style.filter = '';
+  }
+
+  /** To a report at street level. Resolves true if we got there. */
+  visit(r: CityReport) {
+    return this.fly({ center: [r.lng, r.lat], zoom: Math.max(STREET, this.map.getZoom()), bearing: this.map.getBearing() });
+  }
+
+  /**
+   * A flight in leaps, like changing character in GTA 5: up in three, across in
+   * two, down in three, then a glide to street level. Close by, it just slides.
+   */
+  async fly(to: Place): Promise<boolean> {
+    const { map } = this;
+    this.stop();
+    map.stop();
+    const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b0 = map.getBearing(), b1 = to.bearing ?? b0;
+    if (!this.moving) { map.jumpTo(to); return true; }
+    const far = metres(from, to.center);
+    if (z0 > 14.8 && to.zoom > 14.8 && far < 700) {
+      this.slide(to);
+      const now = this.flight;
+      await new Promise(done => { map.once('moveend', done); });
+      return now === this.flight;
+    }
+    const phase = (ms: number, draw: (t: number) => Place) => new Promise<void>((done, quit) => {
+      const t0 = performance.now();
+      let was = map.getZoom(), then = t0;
+      const frame = (now: number) => {
+        if (mine !== this.flight) { quit(new Error('stopped')); return; }
+        const t = clamp((now - t0) / ms);
+        map.jumpTo(draw(t));
+        const speed = Math.abs(map.getZoom() - was) / Math.max(8, now - then) * 1000, haze = this.above ? Math.min(3, speed * .35) : 0;
+        was = map.getZoom();
+        then = now;
+        map.getCanvas().style.filter = haze > .4 ? `blur(${haze.toFixed(1)}px)` : '';
+        if (t < 1) requestAnimationFrame(frame); else done();
+      };
+      requestAnimationFrame(frame);
+    });
+    const high = Math.max(this.farthest(), to.zoom < 13 ? to.zoom : 12.4);
+    try {
+      this.above = true;
+      if (z0 > high + .3) await phase(1700, t => ({ center: from, zoom: mix(z0, high, leaps(t, 3)), bearing: mix(b0, 0, smooth(Math.min(1, t * 3))) }));
+      const z = map.getZoom(), start = map.getCenter().toArray() as Point;
+      if (far > 60) await phase(1000, t => { const k = leaps(t, 2); return { center: [mix(start[0], to.center[0], k), mix(start[1], to.center[1], k)], zoom: mix(z, high, k) }; });
+      if (to.zoom > 15) {
+        await phase(2300, t => ({ center: to.center, zoom: mix(high, 15, leaps(t, 3)) }));
+        this.above = false;
+        await phase(2000, t => ({ center: to.center, zoom: mix(15, to.zoom, smooth(t)), bearing: mix(0, b1, smooth(t)) }));
+      }
+      this.stop();
+      return true;
+    } catch {
+      return false; // the person took over
+    }
+  }
+
+  private tell() {
+    const { map } = this, z = map.getZoom(), { lng, lat } = map.getCenter();
+    this.box.style.setProperty('--up', `${Math.round(34 + 50 * clamp((z - 15.4) / 1.2))}px`);
+    if (z < 12.6) { this.events.onPlace('Navi Mumbai', 'Zoom in to see the streets'); return; }
+    const near = AREAS.reduce((a, b) => (Math.hypot(b[1] - lng, b[2] - lat) < Math.hypot(a[1] - lng, a[2] - lat) ? b : a));
+    const inTown = lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
+    if (!inTown) { this.events.onPlace(near[0], 'Only Kharghar is in 3D for now'); return; }
+    if (z < POP) { this.events.onPlace('Kharghar', z < 14 ? 'Keep zooming to see each building' : 'A little closer and the buildings pop up'); return; }
+    const c = map.project([lng, lat]), road = map.getLayer('road') && map.queryRenderedFeatures([[c.x - 60, c.y - 60], [c.x + 60, c.y + 60]], { layers: ['road'] }).find(f => f.properties.n);
+    this.events.onPlace('Kharghar', road ? String(road.properties.n).split(' - ')[0] : 'Drag to move, right-drag to turn');
+  }
+
+  /** Highest first, so the well-known towers keep their names. */
+  private nameBuildings({ origin, buildings }: TownData) {
+    const east = 111320 * Math.cos(origin[1] * Math.PI / 180);
+    const features = buildings.filter(b => b[4] && b[4].length > 4).map(([h, , , ring, n]): GeoJSON.Feature => {
+      let x = 0, y = 0;
+      for (let i = 0; i < ring.length; i += 2) { x += ring[i]; y += ring[i + 1]; }
+      return { type: 'Feature', properties: { n, h }, geometry: { type: 'Point', coordinates: [origin[0] + x * 2 / ring.length / east, origin[1] + y * 2 / ring.length / 110650] } };
+    });
+    this.map.addSource('named', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+    this.map.addLayer({
+      id: 'building-names', type: 'symbol', source: 'named', minzoom: 15.9,
+      layout: { 'text-field': ['get', 'n'], 'text-font': ['Anek Latin'], 'text-size': 14, 'text-max-width': 7, 'symbol-sort-key': ['-', ['get', 'h']] },
+      paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.92)', 'text-halo-width': 1.8 },
+    });
+  }
+}

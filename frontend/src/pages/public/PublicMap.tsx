@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer } from 'react-leaflet';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -13,10 +13,15 @@ import { apiFetch, lastAnswer } from '../../lib/api';
 import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
 import { BaseMap } from '../../components/map/BaseMap';
-import { ClusteredMarkers, type MapItem } from '../../components/map/ClusteredMarkers';
+import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
+import type { CityMapItem } from '../../components/city/CityMap';
 import type { CityPulse } from '../../lib/types';
-import { isOpenStatus, isResolvedStatus, mapStatusLabel } from '../../lib/ticketStatus';
+import { getMotion, setMotion } from '../../lib/preferences';
+import { isOpenStatus, isOverdue, isResolvedStatus, mapStatusLabel } from '../../lib/ticketStatus';
 import { CITY_CENTER, CITY_NAME, CITY_TICKETS_NEAR_URL } from '../../lib/city';
+
+const CityMap = lazy(() => import('../../components/city/CityMap'));
+const can3D = () => !!document.createElement('canvas').getContext('webgl2');
 
 /** Drawing more than this makes the map sluggish. */
 const MAX_MARKERS = 500;
@@ -31,6 +36,7 @@ interface PublicTicket {
   latitude: number;
   longitude: number;
   created_at?: string | null;
+  expected_resolution_at?: string | null;
 }
 
 /** When this tab last received the feed, for the map's own "updated" label. */
@@ -53,7 +59,9 @@ export const PublicMap: React.FC = () => {
   const [summary, setSummary] = useState<{ open: number; fixed: number } | null>(() => lastAnswer('/api/analytics/summary') ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showHeatmap, setShowHeatmap] = useState(true);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [moving, setMoving] = useState(getMotion);
+  const [in3D, setIn3D] = useState(can3D);
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [updatedAt, setUpdatedAt] = useState<string | null>(() => (lastAnswer(CITY_TICKETS_NEAR_URL) ? lastLoadedAt : null));
@@ -116,19 +124,23 @@ export const PublicMap: React.FC = () => {
     [tickets, statusFilter, categoryFilter]
   );
 
-  const items: MapItem[] = useMemo(
+  const items: CityMapItem[] = useMemo(
     () =>
       shown.map(t => ({
         id: t.id,
+        category: t.category,
+        weight: HEAT_WEIGHT[t.severity] ?? 0.6,
+        open: isOpenStatus(t.status),
+        late: isOverdue(t),
         lat: t.latitude,
         lng: t.longitude,
         status: t.status,
-        label: `${t.category}, ${mapStatusLabel(t.status)}`,
+        label: `${t.category}, ${mapStatusLabel(t.status)}${isOverdue(t) ? ', past its deadline' : ''}`,
         popup: (
           <div className="space-y-1">
             <p className="text-lg font-semibold">{t.category}</p>
             {t.description && <p>{t.description.length > 110 ? `${t.description.slice(0, 110)}…` : t.description}</p>}
-            <p className="flex items-center gap-2 font-semibold"><StatusMark status={t.status} />{mapStatusLabel(t.status)}</p>
+            <p className="flex items-center gap-2 font-semibold"><StatusMark status={t.status} />{mapStatusLabel(t.status)}{isOverdue(t) && <span className="marked">Past its deadline</span>}</p>
             <p className="text-sm text-muted">Reported {timeAgo(t.created_at)}. Severity: {t.severity}.</p>
           </div>
         ),
@@ -189,20 +201,39 @@ export const PublicMap: React.FC = () => {
               {categories.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
             <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={showHeatmap} onChange={e => setShowHeatmap(e.target.checked)} className="h-5 w-5" />Heat map</label>
+            {in3D && <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={moving} onChange={e => { setMotion(e.target.checked); setMoving(e.target.checked); }} className="h-5 w-5" />Animation</label>}
             <p role="status" className="ml-auto flex items-center gap-3 text-sm text-muted">
               Showing {shown.length} of {tickets.length}, updated {timeAgo(updatedAt)}
               <button type="button" onClick={loadData} disabled={loading} className="link text-ink">{loading ? 'Refreshing…' : 'Refresh'}</button>
             </p>
           </div>
 
-          <div role="region" aria-label={`Map of reports in ${CITY_NAME}`} className="isolate h-[420px] overflow-hidden rounded-2xl md:h-[620px]">
-            <MapContainer center={[CITY_CENTER.lat, CITY_CENTER.lng]} zoom={12} className="h-full w-full" scrollWheelZoom={false}>
-              <BaseMap />
-              {showHeatmap && <HeatmapLayer points={heatPoints} visible={showHeatmap} />}
-              <ClusteredMarkers items={items} />
-            </MapContainer>
+          <div role="region" aria-label={`Map of reports in ${CITY_NAME}`}>
+            {in3D ? (
+              <>
+                <Suspense fallback={<div className="skeleton h-[620px] !rounded-2xl" />}>
+                  <CityMap items={items} heat={showHeatmap} moving={moving} onFail={() => setIn3D(false)} />
+                </Suspense>
+                <ul className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted">
+                  {[['bg-ink', 'Open'], ['bg-pink', 'Past its deadline'], ['bg-sage', 'Fixed']].map(([color, label]) => (
+                    <li key={label} className="flex items-center gap-2"><span aria-hidden="true" className={`h-4 w-4 rounded-full ${color}`} />{label}</li>
+                  ))}
+                  <li>A number means that many reports are close together.</li>
+                </ul>
+              </>
+            ) : (
+              <>
+                <div className="isolate h-[420px] overflow-hidden rounded-2xl md:h-[620px]">
+                  <MapContainer center={[CITY_CENTER.lat, CITY_CENTER.lng]} zoom={12} className="h-full w-full" scrollWheelZoom={false}>
+                    <BaseMap />
+                    {showHeatmap && <HeatmapLayer points={heatPoints} visible={showHeatmap} />}
+                    <ClusteredMarkers items={items} />
+                  </MapContainer>
+                </div>
+                <MapLegend statuses={statusesPresent} heat={showHeatmap} late={items.some(i => i.late)} />
+              </>
+            )}
           </div>
-          <MapLegend statuses={statusesPresent} heat={showHeatmap} />
         </section>
       )}
 
