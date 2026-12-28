@@ -11,7 +11,9 @@ export interface NavGroup {
 
 export const RESIDENT: NavItem[] = [
   { label: 'Home', path: '/citizen' },
-  { label: 'Map', path: '/public-map' },
+  { label: 'Write', path: '/citizen/report' },
+  { label: 'My postcards', path: '/citizen/postcards' },
+  { label: 'City map', path: '/public-map' },
   { label: 'My area', path: '/citizen/ward-health' },
   { label: 'Updates', path: '/citizen/notifications' },
 ];
@@ -74,10 +76,11 @@ export const accountLinks = (role: UserRole | null): NavItem[] => [
   { label: 'Support', path: '/support' },
 ];
 
-/** The menu entry a page belongs to; a report opened from My reports still lights up My reports. */
+/** The menu entry a page belongs to; an open report still lights up My postcards. */
 export function isCurrent(path: string, pathname: string): boolean {
   if (pathname === path) return true;
   if (path === '/officer') return pathname === '/officer/queue';
-  if (path === '/citizen') return pathname === '/citizen/dashboard' || pathname.startsWith('/citizen/report/') || pathname.startsWith('/citizen/processing/');
+  if (path === '/citizen') return pathname === '/citizen/dashboard';
+  if (path === '/citizen/postcards') return pathname.startsWith('/citizen/report/') || pathname.startsWith('/citizen/processing/');
   return false;
 }

@@ -122,7 +122,7 @@ const SCENES: Record<string, { close: string; art: JSX.Element }> = {
 
 /** `close` fits a small square or round picture, `wide` a low one; without either the whole scene shows. */
 export const Scene = ({ category, close, wide, className = '' }: { category: string; close?: boolean; wide?: boolean; className?: string }) => {
-  const scene = SCENES[kindOf(category).id];
+  const scene = SCENES[kindOf(category).id] ?? SCENES.sign;
   return (
     <svg viewBox={close ? scene.close : wide ? '-60 6 440 232' : '0 0 320 340'} preserveAspectRatio="xMidYMax slice" aria-hidden="true" className={`scene block ${className}`}>
       {scene.art}

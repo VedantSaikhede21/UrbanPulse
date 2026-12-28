@@ -10,26 +10,37 @@ import { Scene } from './Scene';
 export const needsAnswer = (ticket: Ticket): boolean =>
   ['verified', 'needs_review'].includes(ticket.status) && !ticket.resident_verdict && !ticket.is_duplicate && !ticket.is_spam;
 
-/** "Is it really fixed?" A "no" sends the report back to work. */
-export const AskFixed = ({ ticket, onDone, className = '' }: { ticket: Ticket; onDone: (ticket: Ticket) => void; className?: string }) => {
+/** Sends the answer and says what happens next. Gives the new state of the report, or null when it was not saved. */
+export function useAnswer() {
   const { toast } = useToast();
-  const [no, setNo] = useState(false);
-  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-
-  const answer = async (fixed: boolean) => {
+  const send = async (ticket: Ticket, fixed: boolean, note: string): Promise<Ticket | null> => {
     setBusy(true);
     try {
       const updated = await apiJson<Ticket>(`/api/tickets/${ticket.id}/answer`, { method: 'POST', body: JSON.stringify({ fixed, note }) });
       toast(fixed
         ? { type: 'success', title: t('Thank you'), message: t('The repair now counts as confirmed by you.') }
         : { type: 'success', title: t('It is open again'), message: updated.status === 'needs_review' ? t('A supervisor looks at it next.') : t('It went back with a new deadline.') });
-      onDone(updated);
+      return updated;
     } catch (err) {
       toast({ type: 'error', title: t('Your answer was not saved'), message: (err as Error).message });
+      return null;
     } finally {
       setBusy(false);
     }
+  };
+  return { send, busy };
+}
+
+/** "Is it really fixed?" A "no" sends the report back to work. */
+export const AskFixed = ({ ticket, onDone, className = '' }: { ticket: Ticket; onDone: (ticket: Ticket) => void; className?: string }) => {
+  const { send, busy } = useAnswer();
+  const [no, setNo] = useState(false);
+  const [note, setNote] = useState('');
+
+  const answer = async (fixed: boolean) => {
+    const updated = await send(ticket, fixed, note);
+    if (updated) onDone(updated);
   };
 
   return (

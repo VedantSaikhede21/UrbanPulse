@@ -1,5 +1,5 @@
 import { t } from '../../lib/i18n';
-import { kindOf } from '../app/kinds';
+import { KINDS, UNSORTED } from '../app/kinds';
 
 /** Plain name for each type of report. */
 const NAMES: Record<string, string> = {
@@ -8,8 +8,9 @@ const NAMES: Record<string, string> = {
   'Garbage & Sanitation': 'Garbage',
   'Streetlight & Electrical': 'Streetlights',
   'Signage & Hazards': 'Signs and hazards',
+  [UNSORTED]: 'Not sorted yet',
 };
 
 export const kindName = (category: string) => t(NAMES[category] ?? category);
 /** The street scene for a type, as a round picture. */
-export const iconFor = (category: string) => `/app/v1/${kindOf(category).id}.svg`;
+export const iconFor = (category: string) => `/app/v1/${KINDS.find(k => k.category === category)?.id ?? 'sign'}.svg`;
