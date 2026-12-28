@@ -196,6 +196,7 @@ def serialize_public_ticket(t: Ticket) -> dict:
         "latitude": t.latitude,
         "longitude": t.longitude,
         "created_at": t.created_at.isoformat() if t.created_at else None,
+        "expected_resolution_at": t.expected_resolution_at.isoformat() if t.expected_resolution_at else None,
     }
 
 
