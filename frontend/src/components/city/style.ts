@@ -38,10 +38,11 @@ const kind = (...k: string[]): Rule => ['in', ['get', 'k'], ['literal', k]];
 const grow = (...stops: unknown[]): Rule => ['interpolate', ['exponential', 1.6], ['zoom'], ...stops];
 const width = (k: number) => grow(10, ['*', k * .3, ['max', .6, ['get', 'w']]], 14, ['*', k * .95, ['+', .5, ['get', 'w']]], 18, ['*', k * 9, ['+', .9, ['get', 'w']]]);
 const fill = (id: string, color: string, ...k: string[]): Layer => ({ id, type: 'fill', source: 'ground', filter: kind(...k), paint: { 'fill-color': color } } as Layer);
-const words = (id: string, filter: Rule, layout: object, paint: object, more: object): Layer => ({ id, type: 'symbol', source: 'ground', filter, layout: { 'text-font': ['Anek Latin'], 'text-padding': 6, ...layout }, paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.9)', 'text-halo-width': 1.6, ...paint }, ...more } as Layer);
+const words = (font: string) => (id: string, filter: Rule, layout: object, paint: object, more: object): Layer => ({ id, type: 'symbol', source: 'ground', filter, layout: { 'text-font': [font], 'text-padding': 6, ...layout }, paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.9)', 'text-halo-width': 1.6, ...paint }, ...more } as Layer);
 
 /** The city from above: ground, water, roads and names, in the site's greens. */
-export function cityStyle(ground: GeoJSON.FeatureCollection): StyleSpecification {
+export function cityStyle(ground: GeoJSON.FeatureCollection, fonts: { text: string; title: string }): StyleSpecification {
+  const named = words(fonts.text);
   const road = (lo: number): Rule => ['all', kind('road'), ['>=', ['get', 'w'], lo]];
   const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
   return {
@@ -79,9 +80,9 @@ export function cityStyle(ground: GeoJSON.FeatureCollection): StyleSpecification
           'heatmap-color': ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba(255,143,178,0)', .15, 'rgba(255,143,178,.35)', .5, 'rgba(242,112,156,.75)', 1, '#F2709C'],
         },
       },
-      words('road-names', ['all', kind('road'), ['has', 'n'], ['!', ['in', ' - ', ['get', 'n']]]], { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-size': grow(14, 13, 18, 17), 'symbol-spacing': 420 }, {}, { minzoom: 14.8 }),
-      words('places', ['all', kind('park', 'water', 'school', 'pitch', 'spot'), ['has', 'n']], { 'text-field': ['get', 'n'], 'text-size': 15, 'text-max-width': 8 }, { 'text-color': '#0B5A3C' }, { minzoom: 14.2 }),
-      { id: 'area-names', type: 'symbol', source: 'areas', maxzoom: 14.2, layout: { 'text-field': ['get', 'n'], 'text-font': ['Gloock'], 'text-size': ['interpolate', ['linear'], ['zoom'], 10.5, ['case', ['==', ['get', 'big'], 1], 24, 15], 14, ['case', ['==', ['get', 'big'], 1], 46, 28]], 'text-allow-overlap': ['step', ['zoom'], false, 11, true] }, paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.85)', 'text-halo-width': 2 } },
+      named('road-names', ['all', kind('road'), ['has', 'n'], ['!', ['in', ' - ', ['get', 'n']]]], { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-size': grow(14, 13, 18, 17), 'symbol-spacing': 420 }, {}, { minzoom: 14.8 }),
+      named('places', ['all', kind('park', 'water', 'school', 'pitch', 'spot'), ['has', 'n']], { 'text-field': ['get', 'n'], 'text-size': 15, 'text-max-width': 8 }, { 'text-color': '#0B5A3C' }, { minzoom: 14.2 }),
+      { id: 'area-names', type: 'symbol', source: 'areas', maxzoom: 14.2, layout: { 'text-field': ['get', 'n'], 'text-font': [fonts.title], 'text-size': ['interpolate', ['linear'], ['zoom'], 10.5, ['case', ['==', ['get', 'big'], 1], 24, 15], 14, ['case', ['==', ['get', 'big'], 1], 46, 28]], 'text-allow-overlap': ['step', ['zoom'], false, 11, true] }, paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.85)', 'text-halo-width': 2 } },
     ] as Layer[],
   };
 }

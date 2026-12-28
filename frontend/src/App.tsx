@@ -10,8 +10,10 @@ import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
 import { pageTransition, reducedPageTransition } from './lib/motion';
 import { Spinner } from './components/ui/kit';
 import { KeyboardShortcutsHelp } from './components/ui/KeyboardShortcutsHelp';
+import { activateLanguage } from './lib/i18n';
 import NotFound from './pages/shared/NotFound';
 
+const PublicReport = lazy(() => import('./pages/public/PublicReport').then(m => ({ default: m.PublicReport })));
 const Landing = lazy(() => import('./pages/public/Landing').then(m => ({ default: m.Landing })));
 const About = lazy(() => import('./pages/public/About').then(m => ({ default: m.About })));
 const PublicMap = lazy(() => import('./pages/public/PublicMap').then(m => ({ default: m.PublicMap })));
@@ -111,6 +113,7 @@ const OPEN_ROUTES: [path: string, page: React.ReactElement][] = [
   ['/', <Landing />],
   ['/about', <About />],
   ['/public-map', <PublicMap />],
+  ['/r/:id', <PublicReport />],
   ['/support', <Support />],
   ['/trace', <LiveAgentTrace />],
   ['/shared/trace/:ticketId', <LiveAgentTrace />],
@@ -149,8 +152,12 @@ function Pages() {
     </AnimatePresence>
   );
 
-  // The home page and the sign-in pages have their own frame.
-  if (pathname === '/' || pathname.startsWith('/auth/')) return <main id="main-content">{page}</main>;
+  // The home page and the sign-in pages have their own frame, in English.
+  const ownFrame = pathname === '/' || pathname.startsWith('/auth/');
+  if (ownFrame) {
+    activateLanguage('en');
+    return <main id="main-content">{page}</main>;
+  }
   return <RoleLayout>{page}</RoleLayout>;
 }
 

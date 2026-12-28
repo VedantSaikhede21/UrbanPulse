@@ -31,6 +31,7 @@ from app.routers.analytics import router as analytics_router
 from app.routers.geocode import router as geocode_router
 from app.routers.agents import router as agents_router
 from app.routers.preferences import router as preferences_router
+from app.routers.residents import router as residents_router
 from app.routers.whatsapp import router as whatsapp_router
 from app.sentry import init_sentry
 from app.services import (
@@ -86,6 +87,7 @@ app.include_router(analytics_router)
 app.include_router(geocode_router)
 app.include_router(agents_router)
 app.include_router(preferences_router)
+app.include_router(residents_router)
 app.include_router(whatsapp_router)
 
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
@@ -598,6 +600,7 @@ def resolve_ticket(
         text("""
             UPDATE tickets
             SET status = 'resolved', closure_media_url = :media, verification_status = NULL,
+                resident_verdict = NULL,
                 updated_at = now()
             WHERE id = :id AND (
                 status IN ('reported', 'assigned', 'in_progress', 'needs_review')

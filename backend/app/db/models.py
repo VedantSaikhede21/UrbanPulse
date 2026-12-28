@@ -129,8 +129,33 @@ class Ticket(Base):
     expected_resolution_at = Column(DateTime(timezone=True), nullable=True)
     # Set once, when the overdue sweep escalates the ticket.
     escalated_at = Column(DateTime(timezone=True), nullable=True)
+    # The reporter's answer to the latest repair: 'fixed', 'not_fixed' or not asked yet.
+    resident_verdict = Column(String(20), nullable=True)
+    reopened_count = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TicketSupport(Base):
+    """A resident who said "me too" on someone else's report."""
+    __tablename__ = "ticket_supports"
+
+    ticket_id = Column(UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE"), primary_key=True)
+    citizen_id = Column(UUID(as_uuid=True), ForeignKey("citizens.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class TicketMessage(Base):
+    """One line of the conversation between the resident and the staff."""
+    __tablename__ = "ticket_messages"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id = Column(UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    author_id = Column(UUID(as_uuid=True), nullable=True)
+    from_staff = Column(Boolean, nullable=False)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

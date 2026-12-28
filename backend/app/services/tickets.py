@@ -5,14 +5,14 @@ from uuid import UUID
 
 import structlog
 from fastapi import HTTPException
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session, object_session
 
 from app.agents import graph as agent_graph
 from app.auth.scope import ANONYMOUS_USER_ID, can_view_ticket, department_condition, own_department
 from app.city import CITY_NAME, is_valid_point
 from app.config import settings
-from app.db.models import Ticket
+from app.db.models import Ticket, TicketSupport
 from app.services import audit, notifications
 from app.services.routing import CATEGORIES
 from app.services.sla import compute_expected_resolution
@@ -65,6 +65,26 @@ def _prepare_media(rows: List[Ticket]) -> None:
         logger.warning("media_links_not_prepared", error=str(e))
 
 
+def _count_supports(db: Session, rows: List[Ticket]) -> None:
+    """Read the "me too" counts of a whole page in one query."""
+    counts = dict(
+        db.query(TicketSupport.ticket_id, func.count())
+        .filter(TicketSupport.ticket_id.in_([t.id for t in rows]))
+        .group_by(TicketSupport.ticket_id)
+        .all()
+    ) if rows else {}
+    for t in rows:
+        t.support_count = counts.get(t.id, 0)
+
+
+def _support_count(t: Ticket) -> int:
+    known = getattr(t, "support_count", None)
+    if known is not None:
+        return known
+    db = object_session(t) if isinstance(t, Ticket) else None
+    return db.query(TicketSupport).filter(TicketSupport.ticket_id == t.id).count() if db else 0
+
+
 def serialize_ticket(t: Ticket) -> dict:
     return {
         "id": str(t.id),
@@ -112,6 +132,9 @@ def serialize_ticket(t: Ticket) -> dict:
         "escalated_at": (
             t.escalated_at.isoformat() if getattr(t, "escalated_at", None) else None
         ),
+        "resident_verdict": getattr(t, "resident_verdict", None),
+        "reopened_count": getattr(t, "reopened_count", 0) or 0,
+        "support_count": _support_count(t),
     }
 
 
@@ -122,6 +145,7 @@ def _page(query, limit: Optional[int], offset: int) -> List[dict]:
         query = query.limit(limit)
     rows = query.all()
     _prepare_media(rows)
+    _count_supports(query.session, rows)
     return [serialize_ticket(t) for t in rows]
 
 
@@ -168,6 +192,7 @@ def find_nearby_tickets(db: Session, latitude: float, longitude: float, radius_m
     if not ids:
         return []
     tickets = db.query(Ticket).filter(Ticket.id.in_(ids)).all()
+    _count_supports(db, tickets)
     return [serialize_public_ticket(t) for t in tickets]
 
 
@@ -197,6 +222,7 @@ def serialize_public_ticket(t: Ticket) -> dict:
         "longitude": t.longitude,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "expected_resolution_at": t.expected_resolution_at.isoformat() if t.expected_resolution_at else None,
+        "support_count": _support_count(t),
     }
 
 

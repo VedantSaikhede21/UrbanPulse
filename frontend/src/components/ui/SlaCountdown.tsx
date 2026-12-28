@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { t } from '../../lib/i18n';
 
 export type SlaTone = 'on-track' | 'at-risk' | 'overdue' | 'met' | 'unknown';
 
@@ -43,8 +44,8 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({
   const tone = computeTone(expectedResolutionAt, status, current);
   const remaining = expectedResolutionAt ? remainingLabel(expectedResolutionAt, current) : '';
 
-  if (tone === 'unknown') return variant === 'full' ? <span className="text-muted">No deadline set</span> : null;
-  if (tone === 'met') return <span className="font-semibold text-forest">Fixed</span>;
+  if (tone === 'unknown') return variant === 'full' ? <span className="text-muted">{t('No deadline set')}</span> : null;
+  if (tone === 'met') return <span className="font-semibold text-forest">{t('Fixed')}</span>;
 
   return (
     <span
@@ -54,7 +55,7 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({
       data-tone={tone}
       className={`whitespace-nowrap tnum ${tone === 'overdue' ? 'marked' : tone === 'at-risk' ? 'font-semibold' : 'text-muted'} ${variant === 'full' ? '' : 'text-sm'}`}
     >
-      {tone === 'overdue' ? `Late by ${remaining}` : `Due in ${remaining}`}
+      {tone === 'overdue' ? t('Late by {time}', { time: remaining }) : t('Due in {time}', { time: remaining })}
     </span>
   );
 };

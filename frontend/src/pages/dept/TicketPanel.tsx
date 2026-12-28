@@ -4,6 +4,9 @@
  */
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Messages } from '../../components/app/Messages';
+import { supportWords } from '../../components/app/JoinButton';
+import { KINDS } from '../../components/app/kinds';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useToast } from '../../components/ui/Toast';
@@ -78,6 +81,63 @@ export const ReviewActions: React.FC<{ ticket: StaffTicket; onDone: () => void }
   );
 };
 
+/** Staff correct a report that was sorted wrongly; the right department gets it at once. */
+export const CorrectType: React.FC<{ ticket: StaffTicket; onDone: () => void }> = ({ ticket, onDone }) => {
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiJson(`/api/tickets/${ticket.id}/category`, { method: 'PATCH', body: JSON.stringify({ category, reason }) });
+      toast({ type: 'success', title: 'Type corrected', message: `It is now ${category}, with the team for that type. The resident is told.` });
+      setOpen(false);
+      onDone();
+    } catch (err) {
+      toast({ type: 'error', title: 'Not corrected', message: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!['reported', 'assigned', 'in_progress'].includes(ticket.status)) return null;
+  if (!open) return <button type="button" className={plainButton} onClick={() => setOpen(true)}>Wrong type?</button>;
+  return (
+    <form onSubmit={save} className="w-full space-y-3 rounded-xl bg-sage/25 p-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="field-label !mb-0">What it really is
+          <select required value={category} onChange={e => setCategory(e.target.value)} className={`${fieldClass} mt-1.5 font-normal`}>
+            <option value="">Choose a type</option>
+            {KINDS.filter(k => k.category !== ticket.category).map(k => <option key={k.id}>{k.category}</option>)}
+          </select>
+        </label>
+        <label className="field-label !mb-0">Why
+          <input required maxLength={300} value={reason} onChange={e => setReason(e.target.value)} placeholder="The photo shows a leak" className={`${fieldClass} mt-1.5 font-normal`} />
+        </label>
+      </div>
+      <p className="text-sm text-muted">If another department handles that type, the report moves there and leaves your list.</p>
+      <div className="flex gap-3">
+        <button type="submit" className="btn btn-sm btn-dark" disabled={busy}>{busy ? 'Saving…' : 'Correct it'}</button>
+        <button type="button" className={plainButton} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+};
+
+/** What residents have said about a report, for the staff who work on it. */
+export const ResidentWords: React.FC<{ ticket: StaffTicket }> = ({ ticket }) => {
+  const words = [
+    supportWords(ticket.support_count),
+    ticket.resident_verdict === 'fixed' && 'The resident confirmed the repair',
+    ticket.reopened_count && `Opened again by the resident ${ticket.reopened_count === 1 ? 'once' : `${ticket.reopened_count} times`}`,
+  ].filter(Boolean);
+  return words.length ? <p className="w-fit marked">{words.join('. ')}.</p> : null;
+};
+
 interface Props {
   ticket: StaffTicket;
   officers: Officer[];
@@ -133,6 +193,7 @@ export const TicketPanel: React.FC<Props> = ({ ticket, officers, routing = null,
       <div>
         <p className="text-lg">{ticket.description || 'No description was given.'}</p>
         {ticket.priority_reason && <p className="mt-2 text-muted">{ticket.priority_reason}</p>}
+        <div className="mt-3"><ResidentWords ticket={ticket} /></div>
       </div>
 
       {ticket.is_spam && (
@@ -181,10 +242,16 @@ export const TicketPanel: React.FC<Props> = ({ ticket, officers, routing = null,
         </div>
       )}
 
+      <div>
+        <h3 className="mb-3 text-lg font-semibold">Messages with the resident</h3>
+        <Messages ticketId={ticket.id} staff />
+      </div>
+
       <div className="flex flex-wrap gap-3">
         <a href={directionsUrl(ticket)} target="_blank" rel="noreferrer" className={plainButton}
           title={`${ticket.latitude.toFixed(4)}, ${ticket.longitude.toFixed(4)}`}>Directions</a>
         <Link to={`/shared/trace/${ticket.id}`} className={plainButton}>Watch the agents</Link>
+        {canSupervise(role) && <CorrectType ticket={ticket} onDone={onChanged} />}
         {canSupervise(role) && (
           <button type="button" className={plainButton} disabled={busy} onClick={() => setSpam(!ticket.is_spam)}>
             {ticket.is_spam ? 'Not spam' : 'Mark as spam'}

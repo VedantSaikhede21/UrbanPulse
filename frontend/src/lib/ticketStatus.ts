@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 /**
  * Canonical ticket-status vocabulary.
  *
@@ -62,12 +64,12 @@ export function statusMarkSvg(status: string, late = false, size = 18): string {
 
 /** Human label, e.g. "Needs review". Never returns an empty string. */
 export function statusLabel(status: string): string {
-  return DISPLAY[status] ?? status ?? 'Unknown';
+  return t(DISPLAY[status] ?? status ?? 'Unknown');
 }
 
 /** Label used by the public map, where a new report reads better than "Reported". */
 export function mapStatusLabel(status: string): string {
-  return status === 'reported' ? 'New' : statusLabel(status);
+  return status === 'reported' ? t('New') : statusLabel(status);
 }
 
 export function isOpenStatus(status: string): boolean {
@@ -89,7 +91,7 @@ const PLAIN: Record<string, string> = {
 };
 
 export function statusDescription(status: string): string {
-  return PLAIN[status] ?? 'Waiting for the next update.';
+  return t(PLAIN[status] ?? 'Waiting for the next update.');
 }
 
 interface Deadline {

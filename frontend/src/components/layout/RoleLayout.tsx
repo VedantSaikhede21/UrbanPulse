@@ -10,7 +10,9 @@ import { ROLE_LABELS } from '../../lib/staff';
 import { avgUhs } from '../../lib/uhs';
 import { CommandPalette } from './CommandPalette';
 import { Logo } from './Logo';
+import { AppLayout } from './AppLayout';
 import { PublicLayout } from './PublicLayout';
+import { activateLanguage } from '../../lib/i18n';
 import { homeForRole } from './RoleGuard';
 import { accountLinks, isCurrent, staffGroups, type NavItem } from './nav';
 
@@ -135,7 +137,7 @@ const Sidebar: React.FC<{ onClose?: () => void }> = ({ onClose }) => {
   );
 };
 
-/** Residents keep the site's own bar. Staff get a menu at the side, with the groups their role can use. */
+/** Residents get the app. Staff get a menu at the side, with the groups their role can use. */
 export const RoleLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, role, loading } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -156,7 +158,9 @@ export const RoleLayout: React.FC<{ children: React.ReactNode }> = ({ children }
 
   // Which menu to draw is not known yet, so draw none.
   if (loading) return <main id="main-content">{children}</main>;
-  if (!user || !role || role === 'citizen') return <PublicLayout>{children}</PublicLayout>;
+  if (role === 'citizen' && user) return <AppLayout>{children}</AppLayout>;
+  activateLanguage('en'); // only the resident app is translated
+  if (!user || !role) return <PublicLayout>{children}</PublicLayout>;
 
   return (
     <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">

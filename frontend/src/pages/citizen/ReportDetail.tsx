@@ -1,55 +1,33 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { MapContainer, Marker } from 'react-leaflet';
-import { Check } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { AskFixed, needsAnswer } from '../../components/app/AskFixed';
+import { supportWords } from '../../components/app/JoinButton';
+import { Messages } from '../../components/app/Messages';
+import { Scene } from '../../components/app/Scene';
+import { Share } from '../../components/app/Share';
+import { Steps } from '../../components/app/Steps';
+import { kindName } from '../../components/app/kinds';
 import { BaseMap } from '../../components/map/BaseMap';
 import { placePin } from '../../components/map/pins';
 import { BeforeAfter } from '../../components/ui/BeforeAfter';
-import { LoadError, Notice, Page, Section, Spinner, plainButton } from '../../components/ui/kit';
+import { LoadError, Notice, Page, Spinner, plainButton } from '../../components/ui/kit';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
-import { StatusBadge } from '../../components/ui/StatusBadge';
 import { TicketMedia } from '../../components/ui/TicketMedia';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { apiFetch, lastAnswer } from '../../lib/api';
-import { isResolvedStatus, statusDescription } from '../../lib/ticketStatus';
-import { formatWhen } from '../../lib/time';
+import { t } from '../../lib/i18n';
+import { isOverdue, isResolvedStatus, statusDescription } from '../../lib/ticketStatus';
+import { dueWords, formatWhen, lateWords } from '../../lib/time';
 import type { Ticket } from '../../lib/types';
 
 /** Status-change times, read from the resident's own notifications. */
 type EventTimes = Partial<Record<string, string>>;
 
-interface Stage { label: string; detail: string; at?: string | null }
-
 const isVideo = (url: string) => /\.(mp4|mov|webm)(\?|$)/i.test(url);
 const PRIORITY = ['', 'Low', 'Medium', 'High'];
-
-/** The whole way of a report, left to right. */
-const Journey: React.FC<{ stages: Stage[]; current: number; nowLabel: string }> = ({ stages, current, nowLabel }) => (
-  <ol aria-label="The way of this report" className="grid gap-y-0 md:grid-cols-6">
-    {stages.map((stage, i) => {
-      const done = i < current;
-      const now = i === current;
-      return (
-        <li key={stage.label} aria-current={now ? 'step' : undefined} className="relative pb-7 pl-11 md:pb-0 md:pl-0 md:pr-5">
-          {i < stages.length - 1 && (
-            <span aria-hidden="true" className={`absolute bottom-0 left-[12.5px] top-3 w-[3px] md:bottom-auto md:left-3 md:right-[-12px] md:top-[12.5px] md:h-[3px] md:w-auto ${done ? 'bg-forest' : 'bg-line'}`} />
-          )}
-          <span aria-hidden="true" className={`absolute left-0 top-0 grid h-7 w-7 place-items-center rounded-full md:relative ${done ? 'bg-forest text-paper' : now ? 'bg-pink ring-[1.5px] ring-ink' : 'bg-paper ring-2 ring-inset ring-sage'}`}>
-            {done && <Check size={16} strokeWidth={3} />}
-          </span>
-          <p className={`md:mt-3 ${now || done ? 'font-semibold' : 'text-muted'}`}>
-            {stage.label}
-            <span className="sr-only">{done ? ' (done)' : now ? '' : ' (not yet)'}</span>
-          </p>
-          {now && <p className="text-sm font-semibold text-forest">{nowLabel}</p>}
-          <p className="text-sm text-muted">{stage.detail}</p>
-          {(done || now) && stage.at && <p className="text-sm tnum">{formatWhen(stage.at)}</p>}
-        </li>
-      );
-    })}
-  </ol>
-);
 
 /** From an earlier visit or from the list the person came from. */
 const knownTicket = (id?: string): Ticket | null =>
@@ -145,127 +123,128 @@ export const ReportDetail: React.FC = () => {
   }, [originalId]);
 
   if (!ticket) {
-    if (!problem) return <Spinner label="Loading the report" />;
+    if (!problem) return <Spinner label={t('Loading the report')} />;
     if (problem === 'offline') {
-      return <LoadError title="The report did not load" message="Check your connection and try again." onRetry={() => { setProblem(null); load(); }} />;
+      return <LoadError title={t('The report did not load')} message={t('Check your connection and try again.')} onRetry={() => { setProblem(null); load(); }} />;
     }
     return (
-      <Page narrow title="This report is not on your account" lead="The link may be old, or it belongs to someone else.">
-        <Link to="/citizen" className="btn btn-main">See your reports</Link>
+      <Page narrow title={t('This report is not on your account')} lead={t('The link may be old, or it belongs to someone else.')}>
+        <Link to="/citizen" className="btn btn-main">{t('See your reports')}</Link>
       </Page>
     );
   }
 
   const fixed = isResolvedStatus(ticket.status);
   const review = ticket.status === 'needs_review';
-  // How far along the journey the report is: the index of the current step.
-  const current = { reported: 1, assigned: 3, in_progress: 3, needs_review: 4, resolved: 5, verified: 6 }[ticket.status] ?? 0;
-  const stages: Stage[] = [
-    { label: 'Received', detail: 'Your report was saved.', at: ticket.created_at },
-    { label: 'Sorted', detail: 'Type, priority and duplicates are checked.' },
-    { label: 'Assigned', detail: 'Given to the team for this kind of problem.', at: events.assigned },
-    { label: 'In progress', detail: 'A field officer works on it.', at: events.in_progress },
-    review
-      ? { label: 'Needs a check', detail: 'A supervisor compares the photos.', at: events.needs_review }
-      : { label: 'Fixed', detail: ticket.closure_media_url ? 'A repair photo was added.' : 'The work is marked as done.', at: events.resolved },
-    { label: 'Checked', detail: 'The repair is confirmed and the report closed.', at: events.verified },
+  const due = ticket.expected_resolution_at;
+  const headline = fixed ? (ticket.resident_verdict === 'fixed' ? t('Fixed, confirmed by you') : t('Fixed'))
+    : !due ? kindName(ticket.category) : isOverdue(ticket) ? lateWords(due) : dueWords(due);
+  const times: [string, string | null | undefined][] = [
+    ['Sent', ticket.created_at], ['Given to an officer', events.assigned], ['Work started', events.in_progress],
+    ['Repair photo sent', events.needs_review ?? events.resolved], ['Checked', events.verified],
   ];
 
   const before = ticket.original_media_url;
   const after = ticket.closure_media_url;
   const compare = before && after && !isVideo(before) && !isVideo(after) && !sliderFailed;
-  const afterTitle = fixed ? 'Repair photo' : 'Repair photo, not yet confirmed';
+  const afterTitle = fixed ? t('Repair photo') : t('Repair photo, not yet confirmed');
   const facts: [string, React.ReactNode][] = [
-    ['Report number', ticket.id.slice(0, 8)],
-    ['Sent', formatWhen(ticket.created_at)],
-    ['Priority', PRIORITY[ticket.priority_score] ?? `Level ${ticket.priority_score}`],
-    ['Severity', <span className="capitalize">{ticket.severity}</span>],
+    [t('Report number'), <span className="uppercase tnum">{ticket.id.slice(0, 8)}</span>],
+    ...times.filter(([, at]) => at).map(([label, at]): [string, React.ReactNode] => [t(label), formatWhen(at)]),
+    [t('Priority'), t(PRIORITY[ticket.priority_score] ?? '') || ticket.priority_score],
+    [t('Severity'), <span className="capitalize">{t(ticket.severity)}</span>],
   ];
-  if (ticket.expected_resolution_at) {
-    facts.push(['Deadline', (
-      <>
-        {formatWhen(ticket.expected_resolution_at)}
-        {!fixed && <span data-testid="sla-promise" className="block"><SlaCountdown expectedResolutionAt={ticket.expected_resolution_at} status={ticket.status} variant="full" /></span>}
-      </>
-    )]);
-  }
+  if (due) facts.push([t('Deadline'), <>{formatWhen(due)}{!fixed && <span data-testid="sla-promise" className="block"><SlaCountdown expectedResolutionAt={due} status={ticket.status} variant="full" /></span>}</>]);
+  if (ticket.reopened_count) facts.push([t('Opened again'), ticket.reopened_count === 1 ? t('Once') : t('{n} times', { n: ticket.reopened_count })]);
 
   return (
-    <Page
-      above={<Link to="/citizen" className="link">All my reports</Link>}
-      title={ticket.category}
-      lead={statusDescription(ticket.status)}
-      actions={<StatusBadge ticket={ticket} />}
-    >
-      {problem === 'offline' && <Notice>Could not refresh. This may be out of date.</Notice>}
+    <div className="mx-auto max-w-[1480px] space-y-4 px-4 pb-20 pt-5 md:px-8">
+      <div className="flex items-center justify-between gap-4">
+        <Link to="/citizen" className="btn"><ArrowLeft size={20} aria-hidden="true" />{t('Your reports')}</Link>
+        {!ticket.is_duplicate && !ticket.is_spam && <Share id={ticket.id} title={`${kindName(ticket.category)}, UrbanPulse`} />}
+      </div>
+
+      <section className="moves on-forest grid overflow-hidden rounded-[36px] bg-forest text-white lg:grid-cols-[1.7fr_1fr]">
+        <div className="flex min-h-[380px] flex-col justify-between gap-8 p-8 md:p-10">
+          <p className="flex items-center gap-2.5 text-xl font-semibold">
+            {!fixed && <span aria-hidden="true" className="h-3 w-3 rounded-full bg-petal ring-[6px] ring-petal/25" />}{statusDescription(ticket.status)}
+          </p>
+          <div>
+            <h1 className="text-balance text-[clamp(2.8rem,5vw,4.8rem)] !leading-[.92]">{headline}</h1>
+            <p className="mt-4 max-w-[56ch] whitespace-pre-line text-xl text-white/90"><strong>{kindName(ticket.category)}.</strong> {ticket.description}</p>
+            {!!ticket.support_count && <p className="mt-2 text-lg text-petal">{supportWords(ticket.support_count)}</p>}
+          </div>
+          <Steps status={ticket.status} onForest />
+        </div>
+        <Scene category={ticket.category} className="h-full min-h-[240px] w-full" />
+      </section>
+
+      {problem === 'offline' && <Notice>{t('Could not refresh. This may be out of date.')}</Notice>}
       {ticket.escalated_at && !fixed && (
-        <Notice late title="This is late">It passed its deadline and was raised with the department on {formatWhen(ticket.escalated_at)}.</Notice>
+        <Notice late title={t('This is late')}>{t('It passed its deadline and was raised with the department on {when}.', { when: formatWhen(ticket.escalated_at) })}</Notice>
       )}
-      {(ticket as Ticket & { processing_state?: string }).processing_state === 'failed' && (
-        <Notice role="alert" title="Sorting did not finish" action={<button type="button" onClick={retrySorting} disabled={retrying} className={plainButton}>{retrying ? 'Trying…' : 'Sort it again'}</button>}>
-          {retryFailed ? 'That did not work. Please try later.' : 'Your report is saved. The agents can try once more.'}
+      {ticket.processing_state === 'failed' && (
+        <Notice role="alert" title={t('Sorting did not finish')} action={<button type="button" onClick={retrySorting} disabled={retrying} className={plainButton}>{retrying ? t('Trying…') : t('Sort it again')}</button>}>
+          {retryFailed ? t('That did not work. Please try later.') : t('Your report is saved. The agents can try once more.')}
         </Notice>
       )}
       {ticket.is_duplicate && (
         <Notice
-          title="Someone told us about this earlier"
+          title={t('Someone told us about this earlier')}
           action={originalVisible
-            ? <Link to={`/citizen/report/${ticket.duplicate_of_id}`} className={plainButton}>Open the earlier report</Link>
-            : <Link to="/public-map" className={plainButton}>See it on the map</Link>}
+            ? <Link to={`/citizen/report/${ticket.duplicate_of_id}`} className={plainButton}>{t('Open the earlier report')}</Link>
+            : <Link to={ticket.duplicate_of_id ? `/r/${ticket.duplicate_of_id}` : '/public-map'} className={plainButton}>{t('Follow the earlier report')}</Link>}
         >
-          It is tracked together with that report.
+          {t('It is tracked together with that report.')}
         </Notice>
       )}
       {ticket.ai_degraded && (
-        <Notice testId="ai-degraded-banner" title="Sorted by simple rules">
-          The AI was not reachable. The type you chose is kept, and an officer can correct it.
+        <Notice testId="ai-degraded-banner" title={t('Sorted by simple rules')}>
+          {t('The AI was not reachable. The type you chose is kept, and an officer can correct it.')}
         </Notice>
       )}
-
-      <Journey stages={stages} current={current} nowLabel={review ? 'Waiting' : ticket.status === 'in_progress' ? 'Happening now' : 'Next'} />
-
-      {(review || ticket.status === 'verified') && ticket.verification_reason && (
-        <Notice title={review ? 'Why it needs a check' : 'How the repair was checked'}>{ticket.verification_reason}</Notice>
+      {ticket.verification_reason && (
+        <Notice title={review ? t('Why it needs a check') : fixed ? t('How the repair was checked') : t('Why it is open again')}>{ticket.verification_reason}</Notice>
       )}
 
-      <div className="grid gap-x-16 gap-y-12 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <div className="space-y-10">
+      <div className="grid items-start gap-4 lg:grid-cols-[1.5fr_1fr]">
+        <div className="space-y-4">
           {compare ? (
-            <BeforeAfter before={{ url: before, title: 'Your photo' }} after={{ url: after, title: afterTitle }} onError={() => setSliderFailed(true)} />
+            <BeforeAfter before={{ url: before, title: t('Your photo') }} after={{ url: after, title: afterTitle }} onError={() => setSliderFailed(true)} />
           ) : (before || after) && (
-            <div className={before && after ? 'grid gap-5 sm:grid-cols-2' : ''}>
-              {before && <figure><TicketMedia url={before} kind="photo" alt="Photo of the reported problem" onReload={load} /><figcaption className="mt-2 text-sm text-muted">Your photo</figcaption></figure>}
-              {after && <figure><TicketMedia url={after} kind="photo" alt="Photo of the repair" onReload={load} /><figcaption className="mt-2 text-sm text-muted">{afterTitle}</figcaption></figure>}
+            <div className={before && after ? 'grid gap-4 sm:grid-cols-2' : ''}>
+              {before && <figure className="tile !p-3"><TicketMedia url={before} kind="photo" alt={t('Photo of the reported problem')} onReload={load} /><figcaption className="px-3 pt-2 font-semibold">{t('Your photo')}</figcaption></figure>}
+              {after && <figure className="tile !p-3"><TicketMedia url={after} kind="photo" alt={t('Photo of the repair')} onReload={load} /><figcaption className="px-3 pt-2 font-semibold">{afterTitle}</figcaption></figure>}
             </div>
           )}
-          {ticket.description && (
-            <Section title="What you told us"><p className="max-w-[62ch] whitespace-pre-line text-lg">{ticket.description}</p></Section>
-          )}
-          {ticket.voice_note_url && (
-            <Section title="Your voice note"><TicketMedia url={ticket.voice_note_url} kind="audio" alt="Your voice note" onReload={load} /></Section>
-          )}
-        </div>
-
-        <div className="space-y-10">
-          <dl className="border-t-[1.5px] border-sage">
-            {facts.map(([label, value]) => (
-              <div key={label} className="grid grid-cols-[130px_1fr] gap-4 border-b border-line py-3">
-                <dt className="text-muted">{label}</dt><dd>{value}</dd>
-              </div>
-            ))}
-            {ticket.priority_reason && <div className="border-b border-line py-3"><dt className="text-muted">Why this priority</dt><dd className="mt-1">{ticket.priority_reason}</dd></div>}
-          </dl>
-          <Section title="Where it is">
-            <div className="h-72 overflow-hidden rounded-xl">
+          {ticket.voice_note_url && <section className="tile"><h2 className="mb-4 text-2xl">{t('Your voice note')}</h2><TicketMedia url={ticket.voice_note_url} kind="audio" alt={t('Your voice note')} onReload={load} /></section>}
+          <section className="tile !p-3">
+            <div className="isolate h-80 overflow-hidden rounded-[24px]">
               <MapContainer key={ticket.id} center={[ticket.latitude, ticket.longitude]} zoom={15} className="h-full w-full" scrollWheelZoom={false}>
                 <BaseMap />
-                <Marker position={[ticket.latitude, ticket.longitude]} icon={placePin} title="Reported spot" alt="Reported spot" />
+                <Marker position={[ticket.latitude, ticket.longitude]} icon={placePin} title={t('Reported spot')} alt={t('Reported spot')} />
               </MapContainer>
             </div>
-            <p className="mt-2.5">{address ?? `${ticket.latitude.toFixed(4)}, ${ticket.longitude.toFixed(4)}`}</p>
-          </Section>
+            <p className="px-3 pb-1 pt-3 text-lg font-semibold">{address ?? `${ticket.latitude.toFixed(4)}, ${ticket.longitude.toFixed(4)}`}</p>
+          </section>
+        </div>
+
+        <div className="space-y-4">
+          {needsAnswer(ticket) && <AskFixed ticket={ticket} onDone={next => { setTicket(old => ({ ...old, ...next })); load(); }} className="min-h-[380px]" />}
+          <section className="tile">
+            <h2 className="mb-4 text-2xl">{t('Talk to the team')}</h2>
+            <Messages ticketId={ticket.id} />
+          </section>
+          <dl className="rows">
+            {facts.map(([label, value]) => (
+              <div key={label} className="grid grid-cols-[140px_1fr] gap-4 border-b py-3">
+                <dt className="text-muted">{label}</dt><dd className="font-semibold">{value}</dd>
+              </div>
+            ))}
+            {ticket.priority_reason && <div className="border-b py-3"><dt className="text-muted">{t('Why this priority')}</dt><dd className="mt-1">{ticket.priority_reason}</dd></div>}
+          </dl>
         </div>
       </div>
-    </Page>
+    </div>
   );
 };

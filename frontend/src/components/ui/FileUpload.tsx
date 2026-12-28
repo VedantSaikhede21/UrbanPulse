@@ -1,4 +1,5 @@
 import React, { useRef, useState, useCallback } from 'react';
+import { t } from '../../lib/i18n';
 import { Camera, X, FileAudio, File } from 'lucide-react';
 import { formatFileSize, getFileKind, isHeic, toJpeg, validateFile, ACCEPT_STRING, type FileKind } from '../../utils/file';
 
@@ -266,10 +267,10 @@ export const FileUpload: React.FC<FileUploadProps> = ({
           onChange={handleInputChange}
           disabled={disabled}
         />
-        <Camera size={34} strokeWidth={1.6} className="mb-4 text-forest" aria-hidden="true" />
-        <p className="text-xl font-semibold">{dragOver ? 'Drop it here' : 'Choose a photo, or drop it here'}</p>
+        <Camera size={40} strokeWidth={1.8} className="mb-4 text-forest" aria-hidden="true" />
+        <p className="text-xl font-semibold">{dragOver ? t('Drop it here') : t('Choose a photo, or drop it here')}</p>
         <p className="mt-2 max-w-sm text-muted">
-          A video or a sound file works too. {maxFiles > 1 ? `Up to ${maxFiles} files, ` : 'Up to '}{maxSizeMB} MB{maxFiles > 1 ? ' each' : ''}.
+          {t('A video or a sound file works too, up to {n} MB.', { n: maxSizeMB })}
         </p>
       </div>
 

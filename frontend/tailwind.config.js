@@ -16,10 +16,12 @@ export default {
         pink: '#f2709c', // what to press, what is late
         petal: '#ff8fb2', // the pink, on forest and on hover
         mist: '#c6d6c0', // secondary text on forest
+        leaf: '#e7efe2', // tiles and fields in the resident app
       },
       fontFamily: {
-        sans: ['"Anek Latin"', 'system-ui', 'sans-serif'],
-        display: ['Gloock', 'Georgia', 'serif'],
+        // The resident app sets both to Baloo 2, see `.app` in index.css.
+        sans: ['var(--text-font)', 'system-ui', 'sans-serif'],
+        display: ['var(--title-font)', 'Georgia', 'serif'],
       },
       fontSize: {
         sm: ['0.9375rem', '1.4'],

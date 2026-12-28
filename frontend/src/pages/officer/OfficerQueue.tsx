@@ -14,7 +14,8 @@ import {
   ApiError, apiJson, apiJsonSlow, byUrgency, canSupervise, directionsUrl, isOverdue, mediaSrc, priorityLevel,
   shortId, useLoad, type Me, type StaffTicket,
 } from '../../lib/staff';
-import { Evidence } from '../dept/TicketPanel';
+import { Messages } from '../../components/app/Messages';
+import { CorrectType, Evidence, ResidentWords } from '../dept/TicketPanel';
 import { LoadError, Notice, Page, RefreshError, Spinner, plainButton } from '../../components/ui/kit';
 
 type StatusFilter = 'todo' | 'assigned' | 'in_progress' | 'needs_review';
@@ -217,6 +218,7 @@ export const OfficerQueue: React.FC = () => {
                 onPhoto={file => uploadPhoto(job.id, file)}
                 onLink={link => setDraft(job.id, { link })}
                 onSend={() => setConfirming(job.id)}
+                onCorrected={reload}
               />
             </article>
           )}
@@ -247,10 +249,11 @@ interface JobProps {
   onPhoto: (file: File) => void;
   onLink: (link: string) => void;
   onSend: () => void;
+  onCorrected: () => void;
 }
 
 /** The job being worked on, in the order it happens: go there, start, send the photo. */
-const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, onPhoto, onLink, onSend }) => {
+const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, onPhoto, onLink, onSend, onCorrected }) => {
   const ready = Boolean(draft?.key || draft?.link?.trim());
   const checking = ticket.status === 'needs_review';
   const started = ticket.status !== 'assigned' && ticket.status !== 'reported';
@@ -278,6 +281,7 @@ const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, on
             </p>
           </div>
           <p className="text-lg">{ticket.description}</p>
+          <ResidentWords ticket={ticket} />
           <p className="text-muted">
             <span className="font-semibold text-ink">{priorityLevel(ticket.priority_score)} priority.</span> {ticket.priority_reason}
           </p>
@@ -286,6 +290,7 @@ const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, on
             {shortId(ticket.id)}, reported {formatWhen(ticket.created_at)}{ticket.escalated_at && ', raised as late'}.{' '}
             <Link to={`/shared/trace/${ticket.id}`} className="link">Watch the agents</Link>
           </p>
+          <CorrectType ticket={ticket} onDone={onCorrected} />
         </div>
       </div>
 
@@ -295,7 +300,7 @@ const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, on
           <Evidence ticket={ticket} />
         </div>
       ) : ticket.verification_reason && (
-        <div className="mt-6"><Notice title="The last repair photo did not pass">{ticket.verification_reason}</Notice></div>
+        <div className="mt-6"><Notice title={ticket.resident_verdict === 'not_fixed' ? 'The resident says it is not fixed' : 'The last repair photo did not pass'}>{ticket.verification_reason}</Notice></div>
       )}
 
       <ol className="mt-8 divide-y divide-line border-y-[1.5px] border-sage">
@@ -364,6 +369,11 @@ const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, on
           </div>
         </li>
       </ol>
+
+      <section aria-label="Messages with the resident" className="mt-8">
+        <h3 className="mb-3 text-lg font-semibold">Messages with the resident</h3>
+        <Messages ticketId={ticket.id} staff />
+      </section>
     </>
   );
 };

@@ -27,7 +27,7 @@ from typing import Optional, Union
 import structlog
 from sqlalchemy.orm import Session
 
-from app.db.models import Department, Notification, Ticket, UserPreference
+from app.db.models import Department, Notification, Ticket, TicketSupport, UserPreference
 from app.services.routing import DEFAULT_ROUTING, get_routing_map
 
 logger = structlog.get_logger(__name__)
@@ -40,9 +40,15 @@ STATUS_MESSAGES = {
     "assigned": "Your report has been assigned to the {dept} department.",
     "in_progress": "An officer has started work on your report.",
     "resolved": "Your report has been marked resolved — please confirm.",
-    "verified": "Resolution verified — thank you for reporting this issue.",
+    "verified": "The repair was checked. Is it really fixed? Open the report and tell us.",
     "needs_review": "The repair photo needs a manual check before your report is closed.",
     "escalated": "Your report passed its deadline and was escalated to the {dept} department.",
+}
+
+# What a resident who joined someone else's report hears about it.
+JOINED_MESSAGES = {
+    "in_progress": "An officer has started work on a problem you joined.",
+    "verified": "A problem you joined has been repaired.",
 }
 
 
@@ -145,21 +151,29 @@ def notify_status_change(db: Session, ticket: Ticket, status: Optional[str] = No
     Call after the status is committed. Never raises: a lost notification
     must not undo or fail the change it describes.
     """
-    if ticket.citizen_id is None:
-        return
     status = status or ticket.status
     message = STATUS_MESSAGES.get(status, f"Status updated to {status}.").format(
         dept=_dept_for_ticket(db, ticket)
     )
+    title = f"{ticket.category or 'Report'} · {status.replace('_', ' ')}"
+    if ticket.citizen_id is not None:
+        tell(db, ticket.citizen_id, ticket.id, title, message, _type_for_status(status))
+    if status not in JOINED_MESSAGES:
+        return
     try:
-        record_notification(
-            db,
-            ticket.citizen_id,
-            ticket.id,
-            type_=_type_for_status(status),
-            title=f"{ticket.category or 'Report'} · {status.replace('_', ' ')}",
-            message=message,
-        )
+        joined = [s.citizen_id for s in db.query(TicketSupport).filter(TicketSupport.ticket_id == ticket.id)]
+    except Exception as e:
+        db.rollback()
+        logger.warning("notification_joined_read_failed", error=str(e))
+        return
+    for citizen_id in joined:
+        tell(db, citizen_id, ticket.id, title, JOINED_MESSAGES[status])
+
+
+def tell(db: Session, citizen_id, ticket_id, title: str, message: str, type_: str = "status") -> None:
+    """Record a notification without ever failing the change it describes."""
+    try:
+        record_notification(db, citizen_id, ticket_id, type_=type_, title=title, message=message)
     except Exception:
         pass  # record_notification has already logged and rolled back
 

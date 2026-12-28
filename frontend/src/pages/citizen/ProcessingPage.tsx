@@ -5,6 +5,7 @@ import { Notice, Page, plainButton } from '../../components/ui/kit';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useTriageStream } from '../../hooks/useTriageStream';
 import { apiFetch } from '../../lib/api';
+import { t } from '../../lib/i18n';
 import { statusLabel } from '../../lib/ticketStatus';
 import type { Ticket } from '../../lib/types';
 
@@ -63,21 +64,21 @@ export const ProcessingPage: React.FC = () => {
   return (
     <Page
       narrow
-      title={done ? 'Sorted and sent to the right team' : error ? 'Your report is saved' : 'We have it. Now the agents sort it.'}
+      title={done ? t('Sorted and sent to the right team') : error ? t('Your report is saved') : t('We have it. Now the agents sort it.')}
       lead={done
-        ? 'Each step below is one decision, with its reason.'
-        : error ? 'Sorting it did not finish. Nothing is lost.'
-        : 'This takes about twenty seconds. You can leave, your report is already saved.'}
+        ? t('Each step below is one decision, with its reason.')
+        : error ? t('Sorting it did not finish. Nothing is lost.')
+        : t('This takes about twenty seconds. You can leave, your report is already saved.')}
     >
       <div aria-live="polite" aria-label="What the agents decided">
         <AgentTrace steps={steps} running={!done && !error} />
       </div>
 
       {done && (
-        <div className="space-y-6 border-t-[1.5px] border-sage pt-8">
+        <div className="tile space-y-6 !p-8">
           {aiDegraded && (
-            <Notice testId="ai-degraded-banner" title="Sorted by simple rules">
-              The AI could not be reached, so a person will look at this one.
+            <Notice testId="ai-degraded-banner" title={t('Sorted by simple rules')}>
+              {t('The AI could not be reached, so a person will look at this one.')}
             </Notice>
           )}
           <div className="flex flex-wrap items-center justify-between gap-6">
@@ -85,7 +86,7 @@ export const ProcessingPage: React.FC = () => {
               Status: <strong>{result?.status === 'reported' ? 'Reported, waiting for an officer' : statusLabel(String(result?.status ?? 'reported'))}</strong>
               <span className="block text-base text-muted">Report number {ticketId?.slice(0, 8)}. It opens by itself in 30 seconds.</span>
             </p>
-            <Link to={reportPath} className="btn btn-main">See your report</Link>
+            <Link to={reportPath} className="btn btn-main">{t('See your report')}</Link>
           </div>
         </div>
       )}

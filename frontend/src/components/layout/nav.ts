@@ -9,10 +9,11 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-const RESIDENT: NavItem[] = [
-  { label: 'My reports', path: '/citizen' },
+export const RESIDENT: NavItem[] = [
+  { label: 'Home', path: '/citizen' },
+  { label: 'Map', path: '/public-map' },
   { label: 'My area', path: '/citizen/ward-health' },
-  { label: 'City map', path: '/public-map' },
+  { label: 'Updates', path: '/citizen/notifications' },
 ];
 
 const VISITOR: NavItem[] = [
@@ -66,7 +67,7 @@ export const siteLinks = (role: UserRole | null): NavItem[] => (role === 'citize
 /** Pages that belong to an account rather than to a job. */
 export const accountLinks = (role: UserRole | null): NavItem[] => [
   ...(role === 'citizen'
-    ? [{ label: 'Account', path: '/citizen/profile' }, { label: 'Updates', path: '/citizen/notifications' }]
+    ? [{ label: 'My account', path: '/citizen/profile' }]
     : []),
   { label: 'Watch the agents', path: '/trace' },
   { label: 'Settings', path: '/settings' },

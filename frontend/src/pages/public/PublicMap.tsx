@@ -4,8 +4,10 @@ import { MapContainer } from 'react-leaflet';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Bars, Figures, LoadError, Notice, Page, Section, plainButton } from '../../components/ui/kit';
 import { StatusMark } from '../../components/ui/StatusBadge';
+import { Scene } from '../../components/app/Scene';
+import { kindName } from '../../components/city/kinds';
 import { MapLegend } from '../../components/map/MapLegend';
-import { plural, timeAgo } from '../../lib/time';
+import { timeAgo } from '../../lib/time';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useAuth } from '../../context/AuthContext';
@@ -15,7 +17,8 @@ import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer'
 import { BaseMap } from '../../components/map/BaseMap';
 import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
 import type { CityMapItem } from '../../components/city/CityMap';
-import type { CityPulse } from '../../lib/types';
+import type { CityPulse, PublicTicket } from '../../lib/types';
+import { t } from '../../lib/i18n';
 import { getMotion, setMotion } from '../../lib/preferences';
 import { isOpenStatus, isOverdue, isResolvedStatus, mapStatusLabel } from '../../lib/ticketStatus';
 import { CITY_CENTER, CITY_NAME, CITY_TICKETS_NEAR_URL } from '../../lib/city';
@@ -26,18 +29,6 @@ const can3D = () => !!document.createElement('canvas').getContext('webgl2');
 /** Drawing more than this makes the map sluggish. */
 const MAX_MARKERS = 500;
 const HEAT_WEIGHT: Record<string, number> = { low: 0.4, medium: 0.6, high: 1 };
-
-interface PublicTicket {
-  id: string;
-  category: string;
-  severity: string;
-  description?: string | null;
-  status: string;
-  latitude: number;
-  longitude: number;
-  created_at?: string | null;
-  expected_resolution_at?: string | null;
-}
 
 /** When this tab last received the feed, for the map's own "updated" label. */
 let lastLoadedAt: string | null = null;
@@ -56,7 +47,7 @@ export const PublicMap: React.FC = () => {
   const [tickets, setTickets] = useState<PublicTicket[]>(() => mapReports(lastAnswer(CITY_TICKETS_NEAR_URL) ?? []));
   const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
   const [pulse, setPulse] = useState<(CityPulse & { score_explanation?: string }) | null>(() => lastAnswer('/api/analytics/city-pulse') ?? null);
-  const [summary, setSummary] = useState<{ open: number; fixed: number } | null>(() => lastAnswer('/api/analytics/summary') ?? null);
+  const [summary, setSummary] = useState<{ open: number; fixed: number; confirmed?: number } | null>(() => lastAnswer('/api/analytics/summary') ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(false);
@@ -126,22 +117,24 @@ export const PublicMap: React.FC = () => {
 
   const items: CityMapItem[] = useMemo(
     () =>
-      shown.map(t => ({
-        id: t.id,
-        category: t.category,
-        weight: HEAT_WEIGHT[t.severity] ?? 0.6,
-        open: isOpenStatus(t.status),
-        late: isOverdue(t),
-        lat: t.latitude,
-        lng: t.longitude,
-        status: t.status,
-        label: `${t.category}, ${mapStatusLabel(t.status)}${isOverdue(t) ? ', past its deadline' : ''}`,
+      shown.map(r => ({
+        id: r.id,
+        category: r.category,
+        weight: HEAT_WEIGHT[r.severity] ?? 0.6,
+        open: isOpenStatus(r.status),
+        late: isOverdue(r),
+        lat: r.latitude,
+        lng: r.longitude,
+        status: r.status,
+        label: `${kindName(r.category)}, ${mapStatusLabel(r.status)}${isOverdue(r) ? t(', past its deadline') : ''}`,
         popup: (
-          <div className="space-y-1">
-            <p className="text-lg font-semibold">{t.category}</p>
-            {t.description && <p>{t.description.length > 110 ? `${t.description.slice(0, 110)}…` : t.description}</p>}
-            <p className="flex items-center gap-2 font-semibold"><StatusMark status={t.status} />{mapStatusLabel(t.status)}{isOverdue(t) && <span className="marked">Past its deadline</span>}</p>
-            <p className="text-sm text-muted">Reported {timeAgo(t.created_at)}. Severity: {t.severity}.</p>
+          <div className="space-y-1.5">
+            <Scene category={r.category} wide className="mb-3 aspect-[440/232] w-full rounded-lg" />
+            <p className="text-lg font-semibold">{kindName(r.category)}</p>
+            {r.description && <p>{r.description.length > 110 ? `${r.description.slice(0, 110)}…` : r.description}</p>}
+            <p className="flex items-center gap-2 font-semibold"><StatusMark status={r.status} />{mapStatusLabel(r.status)}{isOverdue(r) && <span className="marked">{t('Past its deadline')}</span>}</p>
+            <p className="text-sm text-muted">{t('Sent {when}', { when: timeAgo(r.created_at) })}</p>
+            <Link to={`/r/${r.id}`} className="btn btn-sm btn-main !mt-3">{t('Open the report')}</Link>
           </div>
         ),
       })),
@@ -160,55 +153,55 @@ export const PublicMap: React.FC = () => {
   const cityScore = avgUhs(wards);
   const reportLink = role === 'citizen' ? '/citizen/report' : '/auth/citizen-login';
 
-  if (error && !updatedAt) return <LoadError title="The live map did not load" message={error} onRetry={loadData} />;
+  if (error && !updatedAt) return <LoadError title={t(t('The live map did not load'))} message={error} onRetry={loadData} />;
 
   const alerts = pulse?.pulse_alerts ?? [];
   return (
     <Page
-      title={summary ? (summary.open ? `${plural(summary.open, 'problem')} open in ${CITY_NAME} right now` : `Nothing is open in ${CITY_NAME} right now`) : `What is open in ${CITY_NAME}`}
-      lead="Every report the city has received, refreshed each minute. Choose a mark to read more."
+      title={summary ? (summary.open === 1 ? t('1 problem open in {city} right now', { city: CITY_NAME }) : summary.open ? t('{n} problems open in {city} right now', { n: summary.open, city: CITY_NAME }) : t('Nothing is open in {city} right now', { city: CITY_NAME })) : t('What is open in {city}', { city: CITY_NAME })}
+      lead={t(t('Every report the city has received, refreshed each minute. Choose a mark to read more.'))}
       actions={(
         <>
-          {role === 'citizen' && <Link to="/citizen" className="btn">My reports</Link>}
-          {(!user || role === 'citizen') && <Link to={reportLink} className="btn btn-main sm:hidden">Report a problem</Link>}
+          {role === 'citizen' && <Link to="/citizen" className="btn">{t(t('My reports'))}</Link>}
+          {(!user || role === 'citizen') && <Link to={reportLink} className="btn btn-main sm:hidden">{t(t('Report a problem'))}</Link>}
         </>
       )}
     >
       {error && (
-        <Notice role="alert" action={<button type="button" onClick={loadData} className={plainButton}>Try again</button>}>
-          Could not refresh. This is from {timeAgo(updatedAt)}.
+        <Notice role="alert" action={<button type="button" onClick={loadData} className={plainButton}>{t(t('Try again'))}</button>}>
+          {t('Could not refresh. This is from {when}.', { when: timeAgo(updatedAt) })}
         </Notice>
       )}
 
       {!updatedAt ? (
-        <div role="status" aria-label="Loading the live map" className="skeleton h-[620px] !rounded-2xl" />
+        <div role="status" aria-label={t(t('Loading the live map'))} className="skeleton h-[620px] !rounded-2xl" />
       ) : tickets.length === 0 ? (
-        <EmptyState title="No reports yet" message="If something is broken, report it and it will appear here." />
+        <EmptyState title={t(t('No reports yet'))} message={t(t('If something is broken, report it and it will appear here.'))} />
       ) : (
-        <section aria-label="Live map">
+        <section aria-label={t(t('Live map'))}>
           <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-3">
-            <div role="group" aria-label="Show" className="segmented">
+            <div role="group" aria-label={t(t('Show'))} className="segmented">
               {[['all', 'All'], ['open', 'Open'], ['fixed', 'Fixed']].map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{label}</button>
+                <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{t(label)}</button>
               ))}
             </div>
-            <select aria-label="Stage" value={statusesPresent.includes(statusFilter) ? statusFilter : ''} onChange={e => setStatusFilter(e.target.value || 'all')} className="field !w-auto">
-              <option value="">Any stage</option>
+            <select aria-label={t(t('Stage'))} value={statusesPresent.includes(statusFilter) ? statusFilter : ''} onChange={e => setStatusFilter(e.target.value || 'all')} className="field !w-auto">
+              <option value="">{t(t('Any stage'))}</option>
               {statusesPresent.map(v => <option key={v} value={v}>{mapStatusLabel(v)}</option>)}
             </select>
-            <select aria-label="Type of problem" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="field !w-auto">
-              <option value="all">Every type</option>
-              {categories.map(c => <option key={c} value={c}>{c}</option>)}
+            <select aria-label={t(t('Type of problem'))} value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="field !w-auto">
+              <option value="all">{t(t('Every type'))}</option>
+              {categories.map(c => <option key={c} value={c}>{kindName(c)}</option>)}
             </select>
-            <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={showHeatmap} onChange={e => setShowHeatmap(e.target.checked)} className="h-5 w-5" />Heat map</label>
-            {in3D && <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={moving} onChange={e => { setMotion(e.target.checked); setMoving(e.target.checked); }} className="h-5 w-5" />Animation</label>}
+            <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={showHeatmap} onChange={e => setShowHeatmap(e.target.checked)} className="h-5 w-5" />{t('Heat map')}</label>
+            {in3D && <label className="flex h-11 cursor-pointer items-center gap-2.5"><input type="checkbox" checked={moving} onChange={e => { setMotion(e.target.checked); setMoving(e.target.checked); }} className="h-5 w-5" />{t('Animation')}</label>}
             <p role="status" className="ml-auto flex items-center gap-3 text-sm text-muted">
-              Showing {shown.length} of {tickets.length}, updated {timeAgo(updatedAt)}
-              <button type="button" onClick={loadData} disabled={loading} className="link text-ink">{loading ? 'Refreshing…' : 'Refresh'}</button>
+              {t('Showing {n} of {all}, updated {when}', { n: shown.length, all: tickets.length, when: timeAgo(updatedAt) })}
+              <button type="button" onClick={loadData} disabled={loading} className="link text-ink">{loading ? t('Refreshing…') : t('Refresh')}</button>
             </p>
           </div>
 
-          <div role="region" aria-label={`Map of reports in ${CITY_NAME}`}>
+          <div role="region" aria-label={t('Map of reports in {city}', { city: CITY_NAME })}>
             {in3D ? (
               <>
                 <Suspense fallback={<div className="skeleton h-[620px] !rounded-2xl" />}>
@@ -216,9 +209,9 @@ export const PublicMap: React.FC = () => {
                 </Suspense>
                 <ul className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted">
                   {[['bg-ink', 'Open'], ['bg-pink', 'Past its deadline'], ['bg-sage', 'Fixed']].map(([color, label]) => (
-                    <li key={label} className="flex items-center gap-2"><span aria-hidden="true" className={`h-4 w-4 rounded-full ${color}`} />{label}</li>
+                    <li key={label} className="flex items-center gap-2"><span aria-hidden="true" className={`h-4 w-4 rounded-full ${color}`} />{t(label)}</li>
                   ))}
-                  <li>A number means that many reports are close together.</li>
+                  <li>{t(t('A number means that many reports are close together.'))}</li>
                 </ul>
               </>
             ) : (
@@ -237,18 +230,18 @@ export const PublicMap: React.FC = () => {
         </section>
       )}
 
-      {alerts.length > 0 && <Notice late title="Needs attention">{alerts.map(alert => <p key={alert}>{alert}</p>)}</Notice>}
+      {alerts.length > 0 && <Notice late title={t(t('Needs attention'))}>{alerts.map(alert => <p key={alert}>{alert}</p>)}</Notice>}
 
       <Figures items={[
-        { label: 'Open now', value: summary?.open },
-        { label: 'Fixed', value: summary?.fixed },
-        { label: 'City score', value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? 'Not enough reports yet' : 'Out of 100, higher is better') },
-        { label: 'Areas covered', value: updatedAt ? wards.length : null },
+        { label: t('Open now'), value: summary?.open },
+        { label: t('Fixed'), value: summary?.fixed, note: summary && t('{n} confirmed by residents', { n: summary.confirmed ?? 0 }) },
+        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? t('Not enough reports yet') : t('Out of 100, higher is better')) },
+        { label: t('Areas covered'), value: updatedAt ? wards.length : null },
       ]} />
 
       {wards.length > 0 && (
         <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <Section title="Area by area" note={<>{pulse?.score_explanation} Area edges are approximate, not official ward lines.</>}>
+          <Section title={t(t('Area by area'))} note={<>{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('Area edges are approximate, not official ward lines.')}</>}>
             <ul className="border-t-[1.5px] border-sage">
               {wards.map(w => {
                 const band = uhsBand(w.uhs_score);
@@ -256,10 +249,10 @@ export const PublicMap: React.FC = () => {
                   <li key={w.id} className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-4 border-b border-line py-4">
                     <span className="font-display text-[2rem] leading-none tnum">{w.uhs_score === null ? <span className="text-sage">?</span> : w.uhs_score.toFixed(0)}</span>
                     <div>
-                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{band.label}</span></p>
+                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{t(band.label)}</span></p>
                       {w.civic_body && (
                         <p className="text-sm text-muted">
-                          {w.civic_body}. Call {w.helplines.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`tel:${n}`} className="link">{n}</a></React.Fragment>)}
+                          {w.civic_body}. {t('Call')} {w.helplines.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`tel:${n}`} className="link">{n}</a></React.Fragment>)}
                         </p>
                       )}
                       {w.note && <p className="text-sm text-muted">{w.note}</p>}
@@ -269,8 +262,8 @@ export const PublicMap: React.FC = () => {
               })}
             </ul>
           </Section>
-          <Section title="What is open most">
-            <Bars rows={(pulse?.trending_categories ?? []).map(c => ({ label: c.category, value: c.count }))} empty="No open reports right now." />
+          <Section title={t(t('What is open most'))}>
+            <Bars rows={(pulse?.trending_categories ?? []).map(c => ({ label: kindName(c.category), value: c.count }))} empty={t(t('No open reports right now.'))} />
           </Section>
         </div>
       )}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { t } from '../../lib/i18n';
 import { apiJson } from '../../lib/staff';
 import { fieldClass, plainButton } from '../../components/ui/kit';
 
@@ -32,28 +33,28 @@ export const LinkPhone: React.FC<{ onLinked: () => void }> = ({ onLinked }) => {
   return (
     <form onSubmit={submit} className="mt-8 space-y-4">
       <div>
-        <h3 className="text-xl font-semibold">Link your WhatsApp number</h3>
-        <p className="mt-1 text-muted">Reports you send on WhatsApp will then show up in this account.</p>
+        <h3 className="text-xl font-semibold">{t('Link your WhatsApp number')}</h3>
+        <p className="mt-1 text-muted">{t('Reports you send on WhatsApp will then show up in this account.')}</p>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="field-label w-56">
-          WhatsApp number
+          {t('WhatsApp number')}
           <input type="tel" required autoComplete="tel" placeholder="+91 98765 43210" value={phone} disabled={codeSent}
-            onChange={e => setPhone(e.target.value)} className={`${fieldClass} mt-1.5 font-normal`} />
+            onChange={e => setPhone(e.target.value)} className={`${fieldClass} !bg-white mt-1.5 font-normal`} />
         </label>
         {codeSent && (
           <label className="field-label w-36">
-            6-digit code
+            {t('6-digit code')}
             <input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
-              onChange={e => setCode(e.target.value)} className={`${fieldClass} mt-1.5 font-normal`} />
+              onChange={e => setCode(e.target.value)} className={`${fieldClass} !bg-white mt-1.5 font-normal`} />
           </label>
         )}
-        <button type="submit" disabled={busy} className="btn">
-          {busy ? 'Please wait…' : codeSent ? 'Confirm code' : 'Send code'}
+        <button type="submit" disabled={busy} className="btn btn-white">
+          {busy ? t('Please wait…') : codeSent ? t('Confirm code') : t('Send code')}
         </button>
         {codeSent && (
           <button type="button" className={plainButton} onClick={() => { setCodeSent(false); setCode(''); setMessage(null); }}>
-            Change number
+            {t('Change number')}
           </button>
         )}
       </div>

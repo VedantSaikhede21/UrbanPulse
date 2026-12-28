@@ -10,7 +10,7 @@ from langgraph.graph import StateGraph, END
 from sqlalchemy import text, func
 
 from app.services.evidence import load_media
-from app.services.routing import CATEGORIES, get_routing_map
+from app.services.routing import CATEGORIES, get_routing_map, least_busy_officer
 from app.services import ward_health
 from app.services.sla import compute_expected_resolution
 
@@ -583,7 +583,7 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
 
     db = _get_db_session()
     try:
-        from app.db.models import Department, Officer, Ticket
+        from app.db.models import Department
 
         dept_name = get_routing_map(db).get(state.category or "", dept_name)
         dept_row = (
@@ -593,30 +593,8 @@ def routing_agent(state: TicketState) -> Dict[str, Any]:
         )
         if dept_row is not None:
             department_id = str(dept_row.id)
-            officers = (
-                db.query(Officer)
-                .filter(
-                    Officer.department_id == dept_row.id,
-                    Officer.is_active.is_(True),
-                    Officer.role == "officer",
-                )
-                .all()
-            )
-            if officers:
-                # Assign to officer with fewest active tickets
-                loads = []
-                for o in officers:
-                    count = (
-                        db.query(func.count(Ticket.id))
-                        .filter(
-                            Ticket.assigned_officer_id == o.id,
-                            Ticket.status.in_(["assigned", "in_progress"]),
-                        )
-                        .scalar()
-                    )
-                    loads.append((count, o))
-                loads.sort(key=lambda x: x[0])
-                officer_id = str(loads[0][1].id)
+            officer = least_busy_officer(db, dept_row.id)
+            officer_id = str(officer.id) if officer else None
     except Exception as e:
         logger.warning("routing_query_failed", error=str(e))
     finally:
