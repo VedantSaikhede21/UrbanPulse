@@ -47,4 +47,4 @@ export function t(text: string, values?: Record<string, string | number>): strin
 }
 
 /** For dates and numbers. */
-export const locale = (): string | undefined => (active === 'en' ? undefined : `${active}-IN`);
+export const locale = (): string | undefined => (active === 'en' ? undefined : `${active}-IN-u-nu-latn`);

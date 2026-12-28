@@ -292,6 +292,7 @@ The [`docs/`](docs/) directory contains comprehensive project documentation:
 | [`API_MATRIX.md`](docs/API_MATRIX.md) | Endpoint reference |
 | [`CONTRIBUTING_DUO.md`](docs/CONTRIBUTING_DUO.md) | Two-terminal ownership model and development workflow |
 | [`decisions/DECISION_LEDGER.md`](docs/decisions/DECISION_LEDGER.md) | ADR index and decision records |
+| [`history/`](docs/history) | Old plans, audits and notes from the hackathon, kept for reference |
 
 ### Demo Script
 
