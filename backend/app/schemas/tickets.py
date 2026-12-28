@@ -38,6 +38,11 @@ class TicketOut(BaseModel):
     expected_resolution_at: Optional[str] = None
     # When the ticket passed its deadline and was escalated; null otherwise.
     escalated_at: Optional[str] = None
+    # The reporter's answer to "is it really fixed?"; null while unanswered.
+    resident_verdict: Optional[str] = None
+    reopened_count: int = 0
+    # Other residents who said "me too".
+    support_count: int = 0
 
 
 class PublicTicketOut(BaseModel):
@@ -52,6 +57,7 @@ class PublicTicketOut(BaseModel):
     longitude: float
     created_at: Optional[str] = None
     expected_resolution_at: Optional[str] = None
+    support_count: int = 0
 
 
 class NotificationOut(BaseModel):
