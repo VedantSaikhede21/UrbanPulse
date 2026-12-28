@@ -340,7 +340,7 @@ export const ReportIssue: React.FC = () => {
         <button type="button" className="desk-hand desk-address" style={{ top: 868 }} disabled={stage !== 'writing'} tabIndex={-1} aria-hidden="true" onClick={() => setPlacing(true)}>{street ? area : t('Press to show us')}</button>
       </OnCard>
 
-      <div className="desk-foot desk-in max-w-[92vw] md:max-w-[46vw]" data-away={stage === 'away'}>
+      <div className="desk-foot desk-in max-w-[92vw] md:max-w-[39vw]" data-away={stage === 'away'}>
         <button type="button" className="desk-link" onClick={() => picker.current?.click()}>{attached ? t('Use another photo') : t('Add a photo')}</button>
         {attached && <button type="button" className="desk-link" onClick={removePhoto}>{t('Take it off')}</button>}
         {voice.supported && (

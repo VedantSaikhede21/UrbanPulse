@@ -125,7 +125,6 @@ export class World {
       this.running = requestAnimationFrame(loop);
       const real = t - last;
       last = t;
-      this.frame(Math.min(0.05, real / 1000));
       // A slower computer gets a softer picture, not a stutter.
       if (real < 400 && ++seen > 20) {
         slow = Math.max(0, slow + (real > 24 ? 1 : -0.5));
@@ -135,6 +134,8 @@ export class World {
           this.resize();
         }
       }
+      // After the resize, which wipes the canvas.
+      this.frame(Math.min(0.05, real / 1000));
     };
     this.wake();
     this.running = requestAnimationFrame(loop);
