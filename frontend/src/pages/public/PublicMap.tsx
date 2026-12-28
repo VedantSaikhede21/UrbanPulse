@@ -129,7 +129,7 @@ export const PublicMap: React.FC = () => {
         label: `${kindName(r.category)}, ${mapStatusLabel(r.status)}${isOverdue(r) ? t(', past its deadline') : ''}`,
         popup: (
           <div className="space-y-1.5">
-            <Scene category={r.category} wide className="mb-3 h-28 w-full rounded-lg" />
+            <Scene category={r.category} wide className="mb-3 aspect-[440/232] w-full rounded-lg" />
             <p className="text-lg font-semibold">{kindName(r.category)}</p>
             {r.description && <p>{r.description.length > 110 ? `${r.description.slice(0, 110)}…` : r.description}</p>}
             <p className="flex items-center gap-2 font-semibold"><StatusMark status={r.status} />{mapStatusLabel(r.status)}{isOverdue(r) && <span className="marked">{t('Past its deadline')}</span>}</p>
