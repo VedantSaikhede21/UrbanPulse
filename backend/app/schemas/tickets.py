@@ -51,6 +51,7 @@ class PublicTicketOut(BaseModel):
     latitude: float
     longitude: float
     created_at: Optional[str] = None
+    expected_resolution_at: Optional[str] = None
 
 
 class NotificationOut(BaseModel):

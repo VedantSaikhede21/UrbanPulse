@@ -5,7 +5,7 @@ import { SkeletonRows } from '../../components/ui/Skeleton';
 import { Table, type Column } from '../../components/ui/Table';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/ui/Tabs';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, formatDateTime, isDone, shortId, useLoad, type StaffTicket } from '../../lib/staff';
+import { formatDateTime, isDone, shortId, useLoad, type StaffTicket } from '../../lib/staff';
 import { plural } from '../../lib/time';
 import { StaffDirectory } from '../dept/StaffDirectory';
 import { LoadError, Page, RefreshError } from '../../components/ui/kit';
@@ -35,7 +35,7 @@ function residentsFrom(tickets: StaffTicket[]): Resident[] {
 
 const Residents: React.FC = () => {
   const [search, setSearch] = useState('');
-  const { data, error, loading, reload } = useLoad(async () => residentsFrom(await apiJson<StaffTicket[]>('/api/tickets')));
+  const { data, error, loading, reload } = useLoad(async get => residentsFrom(await get<StaffTicket[]>('/api/tickets')));
 
   if (loading) return <SkeletonRows />;
   if (!data) return <LoadError title="The residents did not load" message={error!} onRetry={reload} />;

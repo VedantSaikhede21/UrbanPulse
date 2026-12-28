@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Figures, LoadError, Notice, Page, RefreshError, Section, Spinner, fieldClass } from '../../components/ui/kit';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, useLoad } from '../../lib/staff';
+import { useLoad } from '../../lib/staff';
 import { timeAgo } from '../../lib/time';
 import type { CityPulse } from '../../lib/types';
 
@@ -44,14 +44,14 @@ function typicalTime({ avg_latency_ms: ms, invocations }: AgentMetric): string {
 export const AgentMonitoring: React.FC = () => {
   useDocumentTitle('AI agents');
   const [windowChoice, setWindowChoice] = useState(1440);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [pulse, metrics, health] = await Promise.all([
-      apiJson<CityPulse>('/api/analytics/city-pulse'),
-      apiJson<MetricsResponse>(`/api/agents/metrics?window_minutes=${windowChoice}`),
-      apiJson<{ gemini_configured: boolean }>('/api/health'),
+      get<CityPulse>('/api/analytics/city-pulse'),
+      get<MetricsResponse>(`/api/agents/metrics?window_minutes=${windowChoice}`),
+      get<{ gemini_configured: boolean }>('/api/health'),
     ]);
     // ai_degraded is the server's live answer to "are AI calls working", repeated on every ticket.
-    const tickets = await apiJson<{ ai_degraded?: boolean }[]>('/api/tickets');
+    const tickets = await get<{ ai_degraded?: boolean }[]>('/api/tickets');
     const mode = !health.gemini_configured ? 'no-key' : tickets.some(t => t.ai_degraded) ? 'failing' : 'live';
     return { pulse, metrics, mode };
   }, 30_000);

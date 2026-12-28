@@ -12,7 +12,7 @@ import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import { statusPin } from '../../components/map/pins';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapTiles';
 import { deadlineFlag, isOpenStatus, isResolvedStatus, statusDescription, statusLabel } from '../../lib/ticketStatus';
 import { timeAgo } from '../../lib/time';
@@ -69,10 +69,10 @@ const ReportRow: React.FC<{ ticket: Ticket }> = ({ ticket }) => {
 export const CitizenDashboard: React.FC = () => {
   useDocumentTitle('My reports');
   const navigate = useNavigate();
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [wards, setWards] = useState<WardHealthRow[]>([]);
+  const [tickets, setTickets] = useState<Ticket[]>(() => lastAnswer('/api/tickets') ?? []);
+  const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !lastAnswer('/api/tickets'));
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ReportFilter>('all');
   const [showAll, setShowAll] = useState(false);
@@ -111,7 +111,7 @@ export const CitizenDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    loadTickets();
+    loadTickets(!!lastAnswer('/api/tickets'));
   }, []);
 
   useAutoRefresh(() => loadTickets(!error), 30000);

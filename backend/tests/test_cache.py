@@ -1,4 +1,7 @@
 """Tests for the Phase 5 Redis-backed analytics cache."""
+import asyncio
+import time
+
 import pytest
 
 from app.services import cache as cache_mod
@@ -120,3 +123,20 @@ async def test_loader_exception_propagates(monkeypatch):
 
     with pytest.raises(RuntimeError, match="db down"):
         await cache_mod.get_or_set("boom", 30, loader)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_loader_does_not_hold_up_other_requests(monkeypatch):
+    _install_no_redis(monkeypatch)
+    order = []
+
+    def slow():
+        time.sleep(0.2)
+        order.append("slow")
+
+    async def other():
+        await asyncio.sleep(0.02)
+        order.append("other")
+
+    await asyncio.gather(cache_mod.get_or_set("slow", 30, slow), other())
+    assert order == ["other", "slow"]

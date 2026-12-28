@@ -5,7 +5,7 @@ import { Page, Section } from '../../components/ui/kit';
 import { SkeletonRows } from '../../components/ui/Skeleton';
 import { useAuth } from '../../context/AuthContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import type { WardHealthRow } from '../../lib/uhs';
 
 /** The answers describe only what the app really does. */
@@ -24,7 +24,7 @@ const SUPPORT_EMAIL = ((import.meta as any).env.VITE_SUPPORT_EMAIL as string | u
 
 export const Support: React.FC = () => {
   useDocumentTitle('Support');
-  const [areas, setAreas] = useState<WardHealthRow[] | null>(null);
+  const [areas, setAreas] = useState<WardHealthRow[] | null>(() => lastAnswer('/api/analytics/wards') ?? null);
   const { user, role } = useAuth();
   const isStaff = Boolean(user) && role !== 'citizen';
 

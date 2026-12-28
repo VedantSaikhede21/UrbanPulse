@@ -3,7 +3,7 @@ import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Table, type Column } from '../../components/ui/Table';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, formatDateTime, isDone, isOpen, isOverdue, priorityLevel, shortId, useLoad, type StaffTicket } from '../../lib/staff';
+import { formatDateTime, isDone, isOpen, isOverdue, priorityLevel, shortId, useLoad, type StaffTicket } from '../../lib/staff';
 import type { Officer } from '../../lib/types';
 import { TicketPanel } from '../dept/TicketPanel';
 import { Figures, LoadError, Page, RefreshError, Section, Spinner, plainButton } from '../../components/ui/kit';
@@ -11,10 +11,10 @@ import { Figures, LoadError, Page, RefreshError, Section, Spinner, plainButton }
 export const AdminDashboard: React.FC = () => {
   useDocumentTitle('Everything at a glance');
   const [openId, setOpenId] = useState<string | null>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, officers] = await Promise.all([
-      apiJson<StaffTicket[]>('/api/tickets'),
-      apiJson<Officer[]>('/api/officers'),
+      get<StaffTicket[]>('/api/tickets'),
+      get<Officer[]>('/api/officers'),
     ]);
     return { tickets, officers };
   });

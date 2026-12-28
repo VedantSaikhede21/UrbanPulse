@@ -35,7 +35,7 @@ export default {
       keyframes: {
         'fade-in': { from: { opacity: '0' } },
         rise: { from: { opacity: '0', transform: 'translateY(10px)' } },
-        wait: { from: { opacity: '0.45' }, to: { opacity: '0.2' } },
+        wait: { to: { opacity: '0.45' } },
         ping2: { to: { transform: 'scale(2.6)', opacity: '0' } },
       },
       animation: {

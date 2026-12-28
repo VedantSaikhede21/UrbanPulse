@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadError, Notice, Page, Spinner } from '../../components/ui/kit';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { timeAgo } from '../../lib/time';
 
@@ -45,8 +45,8 @@ function dayOf(iso: string): string {
 
 export const Notifications: React.FC = () => {
   useDocumentTitle('Updates');
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState<Notification[]>(() => (lastAnswer<Parameters<typeof toNotification>[0][]>('/api/notifications') ?? []).map(toNotification));
+  const [loading, setLoading] = useState(() => !lastAnswer('/api/notifications'));
   const [error, setError] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [saveFailed, setSaveFailed] = useState(false);

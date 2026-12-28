@@ -11,7 +11,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { TicketMedia } from '../../components/ui/TicketMedia';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { isResolvedStatus, statusDescription } from '../../lib/ticketStatus';
 import { formatWhen } from '../../lib/time';
 import type { Ticket } from '../../lib/types';
@@ -51,10 +51,14 @@ const Journey: React.FC<{ stages: Stage[]; current: number; nowLabel: string }> 
   </ol>
 );
 
+/** From an earlier visit or from the list the person came from. */
+const knownTicket = (id?: string): Ticket | null =>
+  lastAnswer<Ticket>(`/api/tickets/${id}`) ?? lastAnswer<Ticket[]>('/api/tickets')?.find(t => t.id === id) ?? null;
+
 export const ReportDetail: React.FC = () => {
   useDocumentTitle('Report');
   const { id } = useParams<{ id: string }>();
-  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [ticket, setTicket] = useState<Ticket | null>(() => knownTicket(id));
   const [problem, setProblem] = useState<'missing' | 'offline' | null>(null);
   const [events, setEvents] = useState<EventTimes>({});
   const [address, setAddress] = useState<string | null>(null);
@@ -92,7 +96,7 @@ export const ReportDetail: React.FC = () => {
   }, [id]);
 
   useEffect(() => {
-    setTicket(null);
+    setTicket(knownTicket(id));
     setProblem(null);
     setEvents({});
     setSliderFailed(false);

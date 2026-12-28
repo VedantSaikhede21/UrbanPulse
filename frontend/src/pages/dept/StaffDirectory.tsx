@@ -40,14 +40,14 @@ export const StaffDirectory: React.FC = () => {
   const [rejecting, setRejecting] = useState<StaffRequest | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const { data, error, loading, reload } = useLoad(async () => {
-    const me = await apiJson<Me>('/api/me');
+  const { data, error, loading, reload } = useLoad(async get => {
+    const me = await get<Me>('/api/me');
     const [officers, tickets, routing, requests] = await Promise.all([
-      apiJson<Officer[]>('/api/officers'),
-      apiJson<StaffTicket[]>('/api/tickets'),
-      apiJson<Routing>('/api/routing').catch(() => null),
+      get<Officer[]>('/api/officers'),
+      get<StaffTicket[]>('/api/tickets'),
+      get<Routing>('/api/routing').catch(() => null),
       isManager(me.role)
-        ? apiJson<StaffRequest[]>('/api/staff-requests?status=pending').then(
+        ? get<StaffRequest[]>('/api/staff-requests?status=pending').then(
           list => ({ list, error: null as string | null }),
           (err: Error) => ({ list: [] as StaffRequest[], error: err.message }),
         )

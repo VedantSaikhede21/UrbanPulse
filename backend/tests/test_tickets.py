@@ -160,7 +160,7 @@ def test_nearby_tickets_return_redacted_public_shape(client, test_citizen):
     near = res.json()
     assert len(near) >= 1
     public = next(t for t in near if t["id"] == created["id"])
-    public_keys = {"id", "category", "severity", "description", "status", "latitude", "longitude", "created_at"}
+    public_keys = {"id", "category", "severity", "description", "status", "latitude", "longitude", "created_at", "expected_resolution_at"}
     assert set(public.keys()) == public_keys, f"unexpected keys: {set(public.keys()) ^ public_keys}"
 
 

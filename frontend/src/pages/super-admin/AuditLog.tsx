@@ -3,7 +3,7 @@ import { Dropdown, DropdownItem, DropdownMenu, DropdownTrigger } from '../../com
 import { SearchBox } from '../../components/ui/SearchBox';
 import { Table, type Column } from '../../components/ui/Table';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, shortId, useLoad } from '../../lib/staff';
+import { shortId, useLoad } from '../../lib/staff';
 import type { AuditEntry, Officer } from '../../lib/types';
 import { LoadError, Page, RefreshError, Spinner, fieldClass, plainButton } from '../../components/ui/kit';
 
@@ -53,10 +53,10 @@ export const AuditLog: React.FC = () => {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [entries, officers] = await Promise.all([
-      apiJson<AuditEntry[]>(`/api/audit?limit=${LIMIT}`),
-      apiJson<Officer[]>('/api/officers').catch(() => [] as Officer[]),
+      get<AuditEntry[]>(`/api/audit?limit=${LIMIT}`),
+      get<Officer[]>('/api/officers').catch(() => [] as Officer[]),
     ]);
     return { entries, names: new Map(officers.map(o => [o.id, o.name])) };
   });

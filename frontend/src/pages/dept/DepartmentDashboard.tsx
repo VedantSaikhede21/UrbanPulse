@@ -7,7 +7,7 @@ import { Table, type Column } from '../../components/ui/Table';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, statusLabel } from '../../lib/ticketStatus';
 import {
-  apiJson, byUrgency, isDone, isOpen, isOverdue, ownOfficers, priorityLevel, shortId, useLoad,
+  byUrgency, isDone, isOpen, isOverdue, ownOfficers, priorityLevel, shortId, useLoad,
   type Me, type Routing, type StaffTicket,
 } from '../../lib/staff';
 import { plural } from '../../lib/time';
@@ -22,12 +22,12 @@ export const DepartmentDashboard: React.FC = () => {
   const [status, setStatus] = useState('open');
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [me, tickets, officers, routing] = await Promise.all([
-      apiJson<Me>('/api/me'),
-      apiJson<StaffTicket[]>('/api/tickets'),
-      apiJson<Officer[]>('/api/officers'),
-      apiJson<Routing>('/api/routing').catch(() => null),
+      get<Me>('/api/me'),
+      get<StaffTicket[]>('/api/tickets'),
+      get<Officer[]>('/api/officers'),
+      get<Routing>('/api/routing').catch(() => null),
     ]);
     return { me, tickets, officers: ownOfficers(officers, me), routing };
   }, 30_000);

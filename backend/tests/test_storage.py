@@ -176,3 +176,33 @@ def test_supabase_storage_uses_bucket_handle(monkeypatch):
     bucket_handle.create_signed_url.assert_called_once()
     ttl_arg = bucket_handle.create_signed_url.call_args.args[1]
     assert ttl_arg == 3600
+
+    # A second read reuses the link; half its lifetime later it is signed again.
+    now = storage_mod.time.monotonic()
+    assert store.public_url(key) == url
+    assert bucket_handle.create_signed_url.call_count == 1
+    monkeypatch.setattr(storage_mod.time, "monotonic", lambda: now + 1801)
+    store.public_url(key)
+    assert bucket_handle.create_signed_url.call_count == 2
+
+    # A deleted file's link is not served from memory.
+    store.delete(key)
+    store.public_url(key)
+    assert bucket_handle.create_signed_url.call_count == 3
+
+
+def test_supabase_storage_signs_a_whole_list_in_one_request(monkeypatch):
+    from app.services.storage import SupabaseStorage
+
+    client, bucket = MagicMock(), MagicMock()
+    client.storage.from_.return_value = bucket
+    monkeypatch.setattr("supabase.create_client", lambda *a: client)
+    store = SupabaseStorage("https://x.supabase.co", "key", "media")
+    bucket.create_signed_urls.return_value = [
+        {"path": "uploads/a.jpg", "signedURL": "https://x/a", "error": None},
+        {"path": "uploads/b.jpg", "signedURL": "", "error": "not found"},
+    ]
+    store.prepare_urls(["uploads/a.jpg", "uploads/b.jpg", "uploads/a.jpg"])
+    assert bucket.create_signed_urls.call_args.args[0] == ["uploads/a.jpg", "uploads/b.jpg"]
+    assert store.public_url("uploads/a.jpg") == "https://x/a"
+    bucket.create_signed_url.assert_not_called()

@@ -5,7 +5,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Figures, Notice, Page, Section, plainButton } from '../../components/ui/kit';
 import { SkeletonRows } from '../../components/ui/Skeleton';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, lastAnswer } from '../../lib/api';
 import { isResolvedStatus } from '../../lib/ticketStatus';
 import type { Ticket } from '../../lib/types';
 import { LinkPhone } from './LinkPhone';
@@ -14,9 +14,9 @@ const RECENT = 6;
 
 export const Profile: React.FC = () => {
   useDocumentTitle('My profile');
-  const [tickets, setTickets] = useState<Ticket[] | null>(null);
+  const [tickets, setTickets] = useState<Ticket[] | null>(() => lastAnswer('/api/tickets') ?? null);
   const [error, setError] = useState(false);
-  const [me, setMe] = useState<{ name?: string | null; email?: string | null; phone?: string | null } | null>(null);
+  const [me, setMe] = useState<{ name?: string | null; email?: string | null; phone?: string | null } | null>(() => lastAnswer('/api/me') ?? null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {

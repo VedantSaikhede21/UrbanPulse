@@ -42,6 +42,23 @@ export function apiUrl(path: string): string {
   return `${API_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+/**
+ * The last answer for each address, kept while this tab is open. A page shows
+ * it at once and replaces it when the fresh one arrives.
+ */
+const lastAnswers = new Map<string, unknown>();
+let answersEpoch = 0;
+
+export function lastAnswer<T>(path: string): T | undefined {
+  return lastAnswers.get(path) as T | undefined;
+}
+
+/** After a change, or for another person, old answers are wrong. */
+export function forgetAnswers(): void {
+  answersEpoch += 1;
+  lastAnswers.clear();
+}
+
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) {
@@ -53,8 +70,15 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
+  const reading = !options.method || options.method === 'GET';
+  if (!reading) forgetAnswers();
+  const epoch = answersEpoch;
   try {
     const res = await fetch(apiUrl(path), { ...options, headers, signal: controller.signal });
+    if (!reading) forgetAnswers();
+    else if (res.ok) {
+      res.clone().json().then(body => { if (epoch === answersEpoch) lastAnswers.set(path, body); }, () => {});
+    }
     if (res.status === 401 && token) await expireDeadSession();
     return res;
   } finally {

@@ -28,10 +28,10 @@ export const RoutingEditor: React.FC = () => {
   const [hours, setHours] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  const { data, loading, reload } = useLoad(async () => {
+  const { data, loading, reload } = useLoad(async get => {
     const [routing, sla] = await Promise.all([
-      apiJson<Routing>('/api/routing').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
-      apiJson<Sla>('/api/sla').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
+      get<Routing>('/api/routing').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
+      get<Sla>('/api/sla').then(v => ({ value: v, error: '' }), (e: Error) => ({ value: null, error: e.message })),
     ]);
     return { routing, sla };
   });

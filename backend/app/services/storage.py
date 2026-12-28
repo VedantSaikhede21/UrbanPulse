@@ -41,6 +41,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -79,6 +80,9 @@ class Storage(ABC):
         prefix with its base URL.
         """
         ...
+
+    def prepare_urls(self, keys: list[str]) -> None:
+        """Get ready to answer public_url for all these keys. Optional."""
 
     @abstractmethod
     def delete(self, key: str) -> None:
@@ -211,6 +215,7 @@ class SupabaseStorage(Storage):
     """
 
     SIGNED_URL_TTL_SECONDS = 3600  # 1 hour
+    MAX_CACHED_LINKS = 2000
 
     def __init__(self, url: str, service_role_key: str, bucket: str):
         # Import here so the dev fallback (LocalStorage) does not
@@ -223,6 +228,9 @@ class SupabaseStorage(Storage):
         # The `from_` accessor is the per-bucket handle for
         # upload / signed-URL / delete operations.
         self._bucket_handle = self._client.storage.from_(bucket)
+        # key -> (link, when to sign again). Signing is a network round trip per
+        # photo, which made every ticket list seconds slower.
+        self._links: dict[str, tuple[str, float]] = {}
 
     def save_bytes(self, content: bytes, ext: str, content_type: str, prefix: str = "media") -> str:
         today = datetime.now(timezone.utc)
@@ -242,6 +250,33 @@ class SupabaseStorage(Storage):
         return key
 
     def public_url(self, key: str) -> str:
+        now = time.monotonic()
+        link, renew_at = self._links.get(key, ("", 0.0))
+        if link and now < renew_at:
+            return link
+        link = self._sign(key)
+        self._keep(key, link, now)
+        return link
+
+    def prepare_urls(self, keys: list[str]) -> None:
+        """Sign every link we do not hold yet in one request."""
+        now = time.monotonic()
+        missing = [k for k in dict.fromkeys(keys) if self._links.get(k, ("", 0.0))[1] <= now]
+        if len(missing) < 2:
+            return
+        for item in self._bucket_handle.create_signed_urls(missing, self.SIGNED_URL_TTL_SECONDS):
+            if not item.get("error"):
+                self._keep(item.get("path"), item.get("signedURL"), now)
+
+    def _keep(self, key: Optional[str], link: Optional[str], now: float) -> None:
+        if not key or not link:
+            return
+        if len(self._links) >= self.MAX_CACHED_LINKS:
+            self._links.clear()
+        # Half the lifetime, so a page left open still has working photos.
+        self._links[key] = (link, now + self.SIGNED_URL_TTL_SECONDS / 2)
+
+    def _sign(self, key: str) -> str:
         # create_signed_url returns the URL and (in newer client
         # versions) the signed URL token. We only need the URL.
         result = self._bucket_handle.create_signed_url(key, self.SIGNED_URL_TTL_SECONDS)
@@ -256,6 +291,7 @@ class SupabaseStorage(Storage):
         return signed or ""
 
     def delete(self, key: str) -> None:
+        self._links.pop(key, None)
         try:
             self._bucket_handle.remove([key])
         except Exception:

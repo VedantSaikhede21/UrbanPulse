@@ -10,7 +10,7 @@ import { LoadError, Page, RefreshError, Spinner, plainButton } from '../../compo
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { apiJson, isDone, isOverdue, useLoad, type StaffTicket } from '../../lib/staff';
+import { isDone, isOverdue, useLoad, type StaffTicket } from '../../lib/staff';
 import { OPEN_TICKET_STATUSES, RESOLVED_TICKET_STATUSES, statusLabel } from '../../lib/ticketStatus';
 import type { Officer } from '../../lib/types';
 import { TicketPanel } from '../dept/TicketPanel';
@@ -28,10 +28,10 @@ export const IncidentMap: React.FC = () => {
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const { data, error, loading, reload } = useLoad(async () => {
+  const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, officers] = await Promise.all([
-      apiJson<StaffTicket[]>('/api/tickets'),
-      apiJson<Officer[]>('/api/officers').catch(() => [] as Officer[]),
+      get<StaffTicket[]>('/api/tickets'),
+      get<Officer[]>('/api/officers').catch(() => [] as Officer[]),
     ]);
     return { tickets, officers };
   });
