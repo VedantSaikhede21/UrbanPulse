@@ -267,6 +267,12 @@ def test_bad_report_is_a_422_with_a_plain_message(client, world, change, word):
     assert isinstance(res.json()["detail"], str) and word in res.json()["detail"]
 
 
+def test_a_report_can_be_sent_without_a_type(client, world):
+    res = client.post("/api/tickets", headers=world.headers("owner"), json=report(category="Uncategorized"))
+    assert res.status_code == 201, res.text
+    world.tickets.append(res.json()["id"])
+
+
 def test_client_cannot_choose_status_or_priority(client, world):
     for actor in ("owner", "admin"):
         res = client.post(

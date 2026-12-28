@@ -57,6 +57,11 @@ def test_a_duplicate_links_to_the_open_parent_never_to_a_duplicate(db):
     assert triage(db, first).duplicate_of_id is None
 
 
+def test_the_agents_pick_a_type_when_the_resident_did_not(db):
+    ticket = triage(db, make_ticket(db, category="Uncategorized", description="Big pothole on the road"))
+    assert ticket.category == "Roads & Potholes"
+
+
 def test_every_agent_row_records_how_long_it_took(db):
     ticket = triage(db, make_ticket(db))
     rows = db.query(AgentLog).filter(AgentLog.ticket_id == ticket.id).all()
