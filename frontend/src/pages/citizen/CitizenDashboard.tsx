@@ -125,7 +125,7 @@ const ReportCard: React.FC<{ ticket: Ticket }> = ({ ticket }) => {
   return (
     <li>
       <Link to={`/citizen/report/${ticket.id}`} className="moves group block h-full overflow-hidden rounded-[32px] bg-leaf transition-colors hover:bg-[#dbe7d5] focus-visible:!rounded-[32px]">
-        <div className="relative h-48">
+        <div className="relative aspect-[440/232]">
           <Scene category={ticket.category} wide className="h-full w-full" />
           {!noPhoto && <img src={photo!} alt="" loading="lazy" onError={() => setNoPhoto(true)} className="absolute bottom-3 right-3 h-20 w-20 rounded-[20px] border-4 border-white object-cover" />}
           {(late || needsAnswer(ticket)) && <span className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white px-3.5 py-1 text-base font-bold"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-pink" />{needsAnswer(ticket) ? t('Is it fixed?') : t('Late')}</span>}

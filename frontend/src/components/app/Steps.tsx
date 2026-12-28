@@ -16,7 +16,7 @@ export const Steps = ({ status, onForest, words = true }: { status: string; onFo
         const now = i === at;
         const bar = now ? (onForest ? 'bg-petal' : 'bg-pink') : i < at ? (onForest ? 'bg-white' : 'bg-forest') : onForest ? 'bg-white/20' : 'bg-sage/40';
         return (
-          <li key={step} aria-current={now ? 'step' : undefined} className={`min-w-0 ${now ? 'flex-[1.7]' : 'flex-1'}`}>
+          <li key={step} aria-current={now ? 'step' : undefined} className={`min-w-0 ${now ? 'flex-[1.35]' : 'flex-1'}`}>
             <span aria-hidden="true" className={`block h-3 rounded-full ${bar}`} />
             <span className={words ? `mt-1.5 block truncate text-sm ${now ? 'font-bold' : 'opacity-80'}` : 'sr-only'}>{t(step)}</span>
           </li>
