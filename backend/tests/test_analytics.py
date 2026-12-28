@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 from app.main import app
+from app.services.cache import invalidate_analytics_sync
 
 JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET")
 DATABASE_URL = os.environ.get("DATABASE_URL")
@@ -185,4 +186,11 @@ def test_summary_counts_city_reports_and_nothing_personal(client, db_engine, tes
     assert after["open"] - before["open"] == 2
     assert after["overdue"] - before["overdue"] == 2
     assert after["verified"] - before["verified"] == 1
+    assert after["confirmed"] == before["confirmed"]  # no resident has answered for it
+
+    with db_engine.begin() as conn:
+        conn.execute(text("UPDATE tickets SET resident_verdict = 'fixed' WHERE status = 'verified' AND citizen_id = :c"),
+                     {"c": test_citizen["id"]})
+    invalidate_analytics_sync()
+    assert client.get("/api/analytics/summary").json()["confirmed"] == before["confirmed"] + 1
     assert test_citizen["id"] not in res.text and test_citizen["email"] not in res.text

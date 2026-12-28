@@ -40,6 +40,7 @@ class CitySummaryResponse(BaseModel):
     open: int
     fixed: int
     verified: int
+    confirmed: int
     overdue: int
     high_priority_open: int
     busiest_category: Optional[str]
