@@ -1,4 +1,5 @@
 import { deadlineFlag, statusDescription, statusLabel, statusMarkSvg } from '../../lib/ticketStatus';
+import { t } from '../../lib/i18n';
 import type { Ticket } from '../../lib/types';
 
 /** The ring for a status. The markup is built from constants only, never from user text. */
@@ -17,7 +18,7 @@ export function StatusBadge({ ticket, hideFlag }: { ticket: Dated; hideFlag?: bo
         <StatusMark status={ticket.status} late={!!flag} />
         {statusLabel(ticket.status)}
       </span>
-      {flag && !hideFlag && <span className="marked whitespace-nowrap">{flag === 'Overdue' ? 'Late' : 'Late, raised'}</span>}
+      {flag && !hideFlag && <span className="marked whitespace-nowrap">{flag === 'Overdue' ? t('Late') : t('Late, raised')}</span>}
     </span>
   );
 }

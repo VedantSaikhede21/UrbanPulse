@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { Scene } from '../../components/app/Scene';
+import { kindName } from '../../components/app/kinds';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { LoadError, Notice, Page, Spinner } from '../../components/ui/kit';
 import { apiFetch, lastAnswer } from '../../lib/api';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
+import { locale, t } from '../../lib/i18n';
+import { statusDescription, statusLabel } from '../../lib/ticketStatus';
 import { timeAgo } from '../../lib/time';
 
 interface Notification {
   id: string;
   ticket_id: string;
   late: boolean;
+  /** What the report is about, taken from the front of the title. */
+  category: string;
   title: string;
   message: string;
   timestamp: string;
@@ -24,12 +30,17 @@ interface Notification {
 function toNotification(raw: any): Notification {
   const status: string = raw.status || 'info';
   const words = status.replace(/_/g, ' ');
+  const [category, what] = raw.title?.includes(' · ') ? raw.title.split(' · ') : [raw.category ?? '', words];
+  const step = (what ?? '').replace(/ /g, '_');
+  const known = ['reported', 'assigned', 'in_progress', 'needs_review', 'resolved', 'verified'].includes(step);
   return {
     id: raw.id,
     ticket_id: raw.ticket_id,
     late: raw.type ? raw.type === 'alert' : status === 'escalated',
-    title: raw.title ?? (raw.category ? `${raw.category} · ${words}` : words),
-    message: raw.message || `Status updated to ${words}.`,
+    category,
+    title: `${kindName(category)}: ${(known ? statusLabel(step) : t(what || words)).toLowerCase()}`,
+    // The server writes in English; a step the app knows is said in the reader's language.
+    message: known && locale() ? statusDescription(step) : raw.message || statusDescription(status),
     timestamp: raw.timestamp,
     read: raw.read === true,
   };
@@ -37,10 +48,10 @@ function toNotification(raw: any): Notification {
 
 function dayOf(iso: string): string {
   const day = new Date(iso);
-  if (Number.isNaN(day.getTime())) return 'Earlier';
+  if (Number.isNaN(day.getTime())) return t('Earlier');
   const today = new Date();
   const days = Math.round((today.setHours(0, 0, 0, 0) - new Date(day).setHours(0, 0, 0, 0)) / 86400000);
-  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : day.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+  return days <= 0 ? t('Today') : days === 1 ? t('Yesterday') : day.toLocaleDateString(locale(), { day: 'numeric', month: 'long' });
 }
 
 export const Notifications: React.FC = () => {
@@ -92,9 +103,9 @@ export const Notifications: React.FC = () => {
     save('/api/notifications/mark-all-read', 'POST');
   };
 
-  if (loading) return <Spinner label="Loading updates" />;
+  if (loading) return <Spinner label={t('Loading updates')} />;
   if (error && notifications.length === 0) {
-    return <LoadError title="Your updates did not load" message="Check your connection and try again." onRetry={() => { setLoading(true); load(); }} />;
+    return <LoadError title={t('Your updates did not load')} message={t('Check your connection and try again.')} onRetry={() => { setLoading(true); load(); }} />;
   }
 
   const unread = notifications.filter(n => !n.read).length;
@@ -109,38 +120,40 @@ export const Notifications: React.FC = () => {
   return (
     <Page
       narrow
-      title={unread ? `${unread} ${unread === 1 ? 'update' : 'updates'} you have not read` : notifications.length ? 'You are up to date' : 'No updates yet'}
-      lead="Every step your reports take is written here."
-      actions={unread > 0 && <button type="button" onClick={markAllRead} className="btn">Mark all as read</button>}
+      title={unread ? (unread === 1 ? t('1 new update') : t('{n} new updates', { n: unread })) : notifications.length ? t('You are up to date') : t('No updates yet')}
+      lead={t('Every step your reports take is written here.')}
+      actions={unread > 0 && <button type="button" onClick={markAllRead} className="btn">{t('Mark all as read')}</button>}
     >
       {(error || saveFailed) && (
-        <Notice role="alert">{saveFailed ? 'That change could not be saved.' : 'Could not refresh. This may be out of date.'}</Notice>
+        <Notice role="alert">{saveFailed ? t('That change could not be saved.') : t('Could not refresh. This may be out of date.')}</Notice>
       )}
       {notifications.length === 0 ? (
-        <EmptyState title="Nothing to tell yet" message="Updates appear here as the city works on your reports." />
+        <EmptyState title={t('Nothing to tell yet')} message={t('Updates appear here as the city works on your reports.')} />
       ) : (
         <div className="!mt-0">
-          <div role="group" aria-label="Filter updates" className="segmented mb-8">
-            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All <span className="tnum">{notifications.length}</span></button>
-            <button type="button" aria-pressed={filter === 'unread'} onClick={() => setFilter('unread')}>Not read <span className="tnum">{unread}</span></button>
+          <div role="group" aria-label={t('Filter updates')} className="segmented mb-8">
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>{t('All')} <span className="tnum">{notifications.length}</span></button>
+            <button type="button" aria-pressed={filter === 'unread'} onClick={() => setFilter('unread')}>{t('Not read')} <span className="tnum">{unread}</span></button>
           </div>
-          {shown.length === 0 && <EmptyState title="You are up to date" message="There is nothing you have not read." />}
+          {shown.length === 0 && <EmptyState title={t('You are up to date')} message={t('There is nothing you have not read.')} />}
           {days.map(({ day, items }) => (
             <section key={day} className="mb-10">
-              <h2 className="border-b-[1.5px] border-sage pb-2 text-[1.5rem]">{day}</h2>
-              <ul className="divide-y divide-line">
+              <h2 className="mb-4 text-2xl">{day}</h2>
+              <ul className="space-y-3">
                 {items.map(n => (
-                  <li key={n.id} className="grid grid-cols-[14px_minmax(0,1fr)_auto] gap-x-4 py-5">
-                    <span aria-hidden="true" className={`mt-2 h-2.5 w-2.5 rounded-full ${n.read ? '' : 'bg-pink'}`} />
-                    <Link to={`/citizen/report/${n.ticket_id}`} onClick={() => markRead(n)} className="group min-w-0">
-                      <h3 className={`underline-offset-4 group-hover:underline ${n.read ? '' : 'font-semibold'}`}>
-                        <span className={n.late ? 'marked' : ''}>{n.title}</span>{!n.read && <span className="sr-only"> (not read)</span>}
-                      </h3>
-                      <p className="mt-0.5 text-muted">{n.message}</p>
+                  <li key={n.id} className={`flex items-center gap-5 rounded-[28px] p-4 transition-colors ${n.late && !n.read ? 'bg-pink' : n.read ? 'bg-leaf/60' : 'bg-leaf'}`}>
+                    <Link to={`/citizen/report/${n.ticket_id}`} onClick={() => markRead(n)} className="moves group flex min-w-0 flex-1 items-center gap-5">
+                      <Scene category={n.category} close className="h-[72px] w-[72px] shrink-0 rounded-[20px]" />
+                      <span className="min-w-0">
+                        <strong className="block text-xl font-bold leading-tight underline-offset-4 group-hover:underline">
+                          {n.title}{!n.read && <span className="sr-only"> ({t('not read')})</span>}
+                        </strong>
+                        <span className={n.late && !n.read ? '' : 'text-muted'}>{n.message}</span>
+                      </span>
                     </Link>
-                    <div className="text-right text-sm text-muted">
-                      <p>{timeAgo(n.timestamp)}</p>
-                      {!n.read && <button type="button" onClick={() => markRead(n)} aria-label={`Mark ${n.title} as read`} className="link mt-1">Mark as read</button>}
+                    <div className="shrink-0 pr-2 text-right text-sm">
+                      <p className={n.late && !n.read ? '' : 'text-muted'}>{timeAgo(n.timestamp)}</p>
+                      {!n.read && <button type="button" onClick={() => markRead(n)} aria-label={t('Mark {title} as read', { title: n.title })} className="link mt-1 font-semibold">{t('Mark as read')}</button>}
                     </div>
                   </li>
                 ))}

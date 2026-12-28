@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from '../../lib/i18n';
 import { MapContainer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import { LatLng, type Map as LeafletMap } from 'leaflet';
 import { Crosshair, Loader, Search } from 'lucide-react';
@@ -114,7 +115,7 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
   const search = async () => {
     const q = query.trim();
     if (q.length < 3) {
-      setSearchError('Type at least 3 letters.');
+      setSearchError(t('Type at least 3 letters.'));
       return;
     }
     setSearching(true);
@@ -125,7 +126,7 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
       if (!res.ok) throw new Error('search');
       setFound(await res.json());
     } catch {
-      setSearchError('Search is not available right now. You can still pick the spot on the map.');
+      setSearchError(t('Search is not available right now. You can still pick the spot on the map.'));
     } finally {
       setSearching(false);
     }
@@ -160,8 +161,8 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
             value={query}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); search(); } }}
-            aria-label="Search for an address or landmark"
-            placeholder="Search an address or landmark, e.g. Kharghar station"
+            aria-label={t('Search for an address or landmark')}
+            placeholder={t('Search an address or landmark, e.g. Kharghar station')}
             className="field min-w-0 flex-1"
           />
           <button
@@ -171,13 +172,13 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
             className="btn bg-card"
           >
             {searching ? <Loader className="animate-spin" size={18} /> : <Search size={18} aria-hidden="true" />}
-            Search
+            {t('Search')}
           </button>
         </div>
         <div role="status" aria-live="polite" className="text-sm text-muted">
           {searchError}
-          {found && found.results.length === 0 && 'No place found. Try a nearby landmark, or pick the spot on the map.'}
-          {found && found.source === 'local' && found.results.length > 0 && 'Full search is unavailable. These are approximate area centres; drag the pin to the exact spot.'}
+          {found && found.results.length === 0 && t('No place found. Try a nearby landmark, or pick the spot on the map.')}
+          {found && found.source === 'local' && found.results.length > 0 && t('Full search is unavailable. These are approximate area centres; drag the pin to the exact spot.')}
         </div>
         {found && found.results.length > 0 && (
           <ul aria-label="Search results" className="panel max-h-48 divide-y divide-line overflow-y-auto scrollbar-thin">
@@ -192,7 +193,7 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
         )}
       </div>
 
-      <div className="relative h-[440px] overflow-hidden rounded-xl">
+      <div className="relative isolate h-[440px] overflow-hidden rounded-[28px]">
         <MapContainer
           ref={mapRef}
           center={[lat, lng]}
@@ -206,7 +207,7 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
             <Marker
               position={[lat, lng]}
               icon={placePin}
-              title="Chosen spot. Drag to adjust"
+              title={t('Chosen spot. Drag to adjust')}
               alt="Chosen spot"
               draggable
               eventHandlers={{
@@ -225,7 +226,7 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
           disabled={gpsLoading}
           className="btn btn-sm absolute right-2.5 top-2.5 z-[1000] border-card bg-card shadow-float"
         >
-          {gpsLoading ? <Loader className="animate-spin" size={16} /> : <Crosshair size={16} aria-hidden="true" />} Use my location
+          {gpsLoading ? <Loader className="animate-spin" size={16} /> : <Crosshair size={16} aria-hidden="true" />} {t('Use my location')}
         </button>
       </div>
 
@@ -237,17 +238,17 @@ export const MapPicker: React.FC<MapPickerProps> = ({ value, onChange }) => {
         }}
         className="link text-sm"
       >
-        Put the pin at the middle of the map
+        {t('Put the pin at the middle of the map')}
       </button>
 
       <div role="status" aria-live="polite">
         {value ? (
           <>
-            <p className="font-semibold">{resolvingAddress ? 'Looking up the address…' : (value.address || formatCoordinates(lat, lng))}</p>
+            <p className="font-semibold">{resolvingAddress ? t('Looking up the address…') : (value.address || formatCoordinates(lat, lng))}</p>
             {value.address && <p className="text-sm text-muted">{formatCoordinates(lat, lng)}</p>}
           </>
         ) : (
-          <p className="text-muted">Search, click the map or use your location. With a keyboard, move the map with the arrow keys and use the button above.</p>
+          <p className="text-muted">{t('Search, click the map or use your location. With a keyboard, move the map with the arrow keys and use the button above.')}</p>
         )}
         {gpsError && <p className="w-fit marked">{gpsError}</p>}
       </div>

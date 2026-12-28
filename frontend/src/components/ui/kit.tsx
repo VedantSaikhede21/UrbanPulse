@@ -2,6 +2,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { t } from '../../lib/i18n';
 import { useModalFocus } from './ConfirmModal';
 
 export const fieldClass = 'field';
@@ -117,7 +118,7 @@ export const Notice: React.FC<{
   testId?: string;
   children?: React.ReactNode;
 }> = ({ title, late, action, role = 'status', testId, children }) => (
-  <div role={role} data-testid={testId} className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl px-5 py-4 ${late ? 'bg-pink/25' : 'bg-sage/25'}`}>
+  <div role={role} data-testid={testId} className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl px-5 py-4 [.app_&]:rounded-[28px] [.app_&]:px-7 ${late ? 'bg-pink/25 [.app_&]:bg-pink' : 'bg-sage/25'}`}>
     <div className="min-w-0 max-w-[75ch]">
       {title && <p className="font-semibold">{title}</p>}
       {children && <div>{children}</div>}
@@ -149,7 +150,7 @@ export const LoadError: React.FC<{ title: string; message: string; onRetry: () =
   <div role="alert" className="mx-auto flex max-w-lg flex-col items-center px-5 py-24 text-center">
     <h1 className="text-[2.1rem]">{title}</h1>
     <p className="mb-6 mt-3 text-lg text-muted">{message}</p>
-    <button type="button" onClick={onRetry} className={primaryButton}>Try again</button>
+    <button type="button" onClick={onRetry} className={primaryButton}>{t('Try again')}</button>
   </div>
 );
 

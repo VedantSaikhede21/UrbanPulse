@@ -1,5 +1,6 @@
 import { Map as GlMap, Marker, MercatorCoordinate, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { t } from '../../lib/i18n';
 import { AREAS, DATA, EDGES, HILLS, cityStyle } from './style';
 import { townLayer, type TownData, type TownLayer } from './town';
 
@@ -40,9 +41,17 @@ export function loadCity(): Promise<Data> {
     // The map draws its names with the page's fonts, so they have to be there first.
     document.fonts.load('500 16px "Anek Latin"').catch(() => []),
     document.fonts.load('24px Gloock').catch(() => []),
+    document.fonts.load('700 24px "Baloo 2"').catch(() => []),
+    document.fonts.load('500 16px "Baloo 2"').catch(() => []),
   ]).then(all => all.slice(0, 3) as unknown as Data).catch(e => { data = undefined; throw e; });
   return data;
 }
+
+/** The names on the map are set in the fonts of the page around it. */
+const fontsOf = (box: HTMLElement) => {
+  const style = getComputedStyle(box), name = (variable: string) => style.getPropertyValue(variable).replace(/['"]/g, '').trim();
+  return { text: name('--text-font') || 'Anek Latin', title: name('--title-font') || 'Gloock' };
+};
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -61,14 +70,12 @@ function mark(reports: CityReport[]): HTMLButtonElement {
   const el = document.createElement('button'), dot = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
   el.type = 'button';
   el.className = `city-mark${one ? '' : ' many'}${reports.some(r => r.late) ? ' late' : reports.some(r => r.open) ? '' : ' fixed'}`;
-  el.setAttribute('aria-label', one ? one.label : `${reports.length} reports here`);
+  el.setAttribute('aria-label', one ? one.label : t('{n} reports here', { n: reports.length }));
   if (one) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    path.setAttribute('d', one.icon);
-    svg.append(path);
-    dot.append(svg);
+    const picture = document.createElement('img');
+    picture.alt = '';
+    picture.src = one.icon;
+    dot.append(picture);
   } else {
     dot.textContent = String(reports.length);
     el.style.setProperty('--size', `${Math.min(74, 38 + reports.length * 1.6)}px`);
@@ -107,7 +114,7 @@ export class CityEngine {
 
   constructor(private box: HTMLElement, [ground, town, drives]: Data, private events: Events) {
     this.map = new GlMap({
-      container: box, style: cityStyle(ground), ...CITY, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
+      container: box, style: cityStyle(ground, fontsOf(box)), ...CITY, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
       maxBounds: EDGES, attributionControl: { compact: true }, canvasContextAttributes: { antialias: true },
       pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
       transformCameraUpdate: ({ zoom }) => ({ pitch: this.above ? 0 : lean(zoom) }),
@@ -311,7 +318,7 @@ export class CityEngine {
 
   private tell() {
     const { map } = this, z = map.getZoom(), { lng, lat } = map.getCenter();
-    this.box.style.setProperty('--up', `${Math.round(34 + 50 * clamp((z - 15.4) / 1.2))}px`);
+    this.box.style.setProperty('--up', `${Math.round(48 + 40 * clamp((z - 15.4) / 1.2))}px`);
     if (z < 12.6) { this.events.onPlace('Navi Mumbai', 'Zoom in to see the streets'); return; }
     const near = AREAS.reduce((a, b) => (Math.hypot(b[1] - lng, b[2] - lat) < Math.hypot(a[1] - lng, a[2] - lat) ? b : a));
     const inTown = lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
@@ -332,7 +339,7 @@ export class CityEngine {
     this.map.addSource('named', { type: 'geojson', data: { type: 'FeatureCollection', features } });
     this.map.addLayer({
       id: 'building-names', type: 'symbol', source: 'named', minzoom: 15.9,
-      layout: { 'text-field': ['get', 'n'], 'text-font': ['Anek Latin'], 'text-size': 14, 'text-max-width': 7, 'symbol-sort-key': ['-', ['get', 'h']] },
+      layout: { 'text-field': ['get', 'n'], 'text-font': [fontsOf(this.box).text], 'text-size': 14, 'text-max-width': 7, 'symbol-sort-key': ['-', ['get', 'h']] },
       paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.92)', 'text-halo-width': 1.8 },
     });
   }

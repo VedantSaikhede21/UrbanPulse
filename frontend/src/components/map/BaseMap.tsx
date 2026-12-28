@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { t } from '../../lib/i18n';
 import { TileLayer } from 'react-leaflet';
 import L from 'leaflet';
 import { mapTileAttribution, mapTileClassName, mapTileUrl, satelliteAttribution, satelliteTileUrl } from '../../lib/mapTiles';
@@ -43,15 +44,15 @@ export function BaseMap() {
         <div role="group" aria-label="Map view" className="segmented shadow-float">
           {(['street', 'satellite'] as const).map(v => (
             <button key={v} type="button" onClick={() => choose(v)} aria-pressed={view === v}>
-              {v === 'street' ? 'Street' : 'Satellite'}
+              {v === 'street' ? t('Street') : t('Satellite')}
             </button>
           ))}
         </div>
         {failed && (
           <div role="status" className="flex items-center gap-2 rounded-lg bg-card px-3 py-2 text-sm shadow-float">
-            Map background could not load. Pins are still in the right place.
+            {t('Map background could not load. Pins are still in the right place.')}
             <button type="button" className="link font-semibold" onClick={() => { setFailed(false); setAttempt(a => a + 1); }}>
-              Retry
+              {t('Retry')}
             </button>
           </div>
         )}

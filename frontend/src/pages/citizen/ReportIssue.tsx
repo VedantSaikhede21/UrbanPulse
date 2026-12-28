@@ -1,33 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Mic, Play, Square, X } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Mic, Play, Square, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '../../lib/api';
 import { MapPicker, type LocationData } from '../../components/ui/MapPicker';
 import { FileUpload, type FileData } from '../../components/ui/FileUpload';
 import { Button } from '../../components/ui/Button';
-import { Notice, Page, plainButton } from '../../components/ui/kit';
+import { SameSpot } from '../../components/app/SameSpot';
+import { Scene } from '../../components/app/Scene';
+import { KINDS, kindOf } from '../../components/app/kinds';
+import { Notice, plainButton } from '../../components/ui/kit';
 import { useToast } from '../../components/ui/Toast';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { MAX_RECORDING_SECONDS, recordingExtension, useMediaRecorder } from '../../hooks/useMediaRecorder';
 import { CITY_CENTER, CITY_NAME, CITY_RADIUS_METERS } from '../../lib/city';
+import { t } from '../../lib/i18n';
 import { reverseGeocode } from '../../utils/location';
 import { latLng } from 'leaflet';
 
 type Step = 1 | 2 | 3;
 
-const STEPS: [string, string][] = [
-  ['Photo', 'Show us the problem'],
-  ['Details', 'Say what is wrong'],
-  ['Place', 'Pin the exact spot'],
-];
-
-const CATEGORIES = [
-  ['Roads & Potholes', 'Potholes, cracks, broken footpaths'],
-  ['Water Leak', 'Leaks, burst pipes, no supply'],
-  ['Garbage & Sanitation', 'Uncollected waste, blocked drains'],
-  ['Streetlight & Electrical', 'Dead lamps, loose wires'],
-  ['Signage & Hazards', 'Missing signs, open manholes'],
-];
+const STEPS = ['Photo', 'Details', 'Place'];
 
 interface Uploaded {
   key: string;
@@ -40,12 +32,12 @@ async function uploadMedia(file: File): Promise<Uploaded> {
   try {
     res = await apiUpload('/api/upload', file);
   } catch {
-    throw new Error('We could not reach the server. Check your connection.');
+    throw new Error(t('We could not reach the server. Check your connection.'));
   }
   if (res.ok) return res.json();
-  if (res.status === 401) throw new Error('Your sign-in has expired. Sign in again.');
-  if (res.status === 413) throw new Error('That file is too large.');
-  if (res.status === 429) throw new Error('Too many uploads in a row. Wait a minute and try again.');
+  if (res.status === 401) throw new Error(t('Your sign-in has expired. Sign in again.'));
+  if (res.status === 413) throw new Error(t('That file is too large.'));
+  if (res.status === 429) throw new Error(t('Too many uploads in a row. Wait a minute and try again.'));
   const detail = (await res.json().catch(() => null))?.detail;
   throw new Error(typeof detail === 'string' ? detail : `The server could not save it (error ${res.status}).`);
 }
@@ -58,12 +50,14 @@ export const ReportIssue: React.FC = () => {
   useDocumentTitle('Report a problem');
   const navigate = useNavigate();
   const { toast } = useToast();
+  // A tile on the first page already said what is broken.
+  const asked = useSearchParams()[0].get('kind');
   const [step, setStep] = useState<Step>(1);
   const [submitting, setSubmitting] = useState(false);
 
   // Form State
   const [files, setFiles] = useState<FileData[]>([]);
-  const [category, setCategory] = useState('Roads & Potholes');
+  const [category, setCategory] = useState(() => KINDS.find(k => k.id === asked)?.category ?? KINDS[0].category);
   const [description, setDescription] = useState('');
   const [latitude, setLatitude] = useState(CITY_CENTER.lat);
   const [longitude, setLongitude] = useState(CITY_CENTER.lng);
@@ -130,15 +124,15 @@ export const ReportIssue: React.FC = () => {
 
   const submit = async (withoutFailed: boolean) => {
     if (!description.trim()) {
-      toast({ type: 'error', title: 'Description required', message: 'Add a short description of the issue before submitting.' });
+      toast({ type: 'error', title: t('Description required'), message: t('Add a short description of the issue before submitting.') });
       return;
     }
     if (!locationConfirmed) {
-      toast({ type: 'error', title: 'Location not confirmed', message: 'Click the map or use GPS to confirm your location before submitting.' });
+      toast({ type: 'error', title: t('Location not confirmed'), message: t('Click the map or use GPS to confirm your location before submitting.') });
       return;
     }
     if (outsideCity) {
-      toast({ type: 'error', title: `Outside ${CITY_NAME}`, message: 'Move the pin to the place of the problem inside the city.' });
+      toast({ type: 'error', title: t('This pin is outside {city}', { city: CITY_NAME }), message: t('Move the pin to the place of the problem inside the city.') });
       return;
     }
 
@@ -173,7 +167,7 @@ export const ReportIssue: React.FC = () => {
     }
 
     if (failed && !withoutFailed) {
-      toast({ type: 'error', title: 'An attachment did not upload', message: 'Nothing has been sent yet. Try again, or submit without it.' });
+      toast({ type: 'error', title: t('An attachment did not upload'), message: t('Nothing has been sent yet. Try again, or submit without it.') });
       return;
     }
 
@@ -201,19 +195,19 @@ export const ReportIssue: React.FC = () => {
       });
       if (res.ok) {
         const created = await res.json();
-        toast({ type: 'success', title: 'Report submitted', message: 'We have it. You can follow every step in My reports.' });
+        toast({ type: 'success', title: t('Report submitted'), message: t('We have it. You can follow every step in My reports.') });
         navigate(`/citizen/processing/${created.id}`);
         return true;
       }
       const detail = (await res.json().catch(() => null))?.detail;
       const message = res.status === 401
-        ? 'Your sign-in has expired. Sign in again.'
+        ? t('Your sign-in has expired. Sign in again.')
         : res.status === 429
-          ? 'Too many reports in a row. Wait a minute and try again.'
+          ? t('Too many reports in a row. Wait a minute and try again.')
           : typeof detail === 'string' ? detail : `The server could not save your report (error ${res.status}).`;
-      toast({ type: 'error', title: 'Submission failed', message });
+      toast({ type: 'error', title: t('Submission failed'), message });
     } catch {
-      toast({ type: 'error', title: 'Network error', message: 'Could not reach server. Please check your connection.' });
+      toast({ type: 'error', title: t('Network error'), message: t('Could not reach server. Please check your connection.') });
     }
   };
 
@@ -234,144 +228,142 @@ export const ReportIssue: React.FC = () => {
     goToStep((step + 1) as Step);
   };
 
-  return (
-    <Page title="Report a problem" lead="It takes about a minute, and you can follow every step after that.">
-      <div className="grid gap-x-16 gap-y-8 lg:grid-cols-[230px_minmax(0,1fr)]">
-        <ol aria-label="Steps" className="flex gap-6 lg:block">
-          {STEPS.map(([title, detail], i) => {
-            const number = i + 1;
-            const now = number === step;
-            const done = number < step;
-            return (
-              <li key={title} aria-current={now ? 'step' : undefined} className="relative flex-1 pl-9 lg:pb-10">
-                {i < STEPS.length - 1 && <span aria-hidden="true" className={`absolute bottom-0 left-[8px] top-3 hidden w-[2.5px] lg:block ${done ? 'bg-forest' : 'bg-line'}`} />}
-                <span aria-hidden="true" className={`absolute left-0 top-1 h-[18px] w-[18px] rounded-full ${now ? 'bg-pink ring-[1.5px] ring-ink' : done ? 'bg-forest' : 'bg-paper ring-2 ring-inset ring-sage'}`} />
-                {done
-                  ? <button type="button" onClick={() => goToStep(number as Step)} className="link text-lg font-semibold">{title}</button>
-                  : <p className={`text-lg ${now ? 'font-semibold' : 'text-muted'}`}>{title}</p>}
-                <p className="hidden text-sm text-muted lg:block">{detail}</p>
-              </li>
-            );
-          })}
-        </ol>
+  const kind = kindOf(category);
 
-        <div className="max-w-[760px]">
+  return (
+    <div className="mx-auto grid max-w-[1480px] gap-x-10 gap-y-6 px-4 pb-16 pt-5 md:px-8 lg:min-h-screen lg:pb-0 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)]">
+      <aside className="moves relative h-[260px] overflow-hidden rounded-[36px] text-white lg:sticky lg:top-5 lg:h-[calc(100vh-40px)]">
+        <Scene key={kind.id} category={category} className="playing absolute inset-0 h-full w-full animate-fade-in bg-forest" />
+        <div className="absolute inset-x-7 bottom-6">
+          <p className="text-[2.6rem] font-bold leading-none tracking-tight">{t(kind.name)}</p>
+          <ol aria-label={t('Steps')} className="mt-4 flex gap-2">
+            {STEPS.map((title, i) => (
+              <li key={title} aria-current={i + 1 === step ? 'step' : undefined} className="flex-1">
+                <button type="button" disabled={i + 1 >= step} onClick={() => goToStep((i + 1) as Step)} className="w-full text-left font-semibold">
+                  <span aria-hidden="true" className={`mb-1 block h-3 rounded-full ${i + 1 === step ? 'bg-petal' : i + 1 < step ? 'bg-white' : 'bg-white/25'}`} />{t(title)}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </aside>
+
+      <div className="flex max-w-[860px] flex-col lg:pb-5 lg:pt-6">
+        <div className="flex-1 space-y-6">
           {step === 1 && (
-            <div className="space-y-4">
-              <h2 className="text-[1.9rem]">Show us the problem</h2>
-              <p className="text-muted">Stand a few steps back, so the street around it is in the picture. If the photo knows where it was taken, we will offer that place.</p>
+            <>
+              <div>
+                <h1 className="text-[clamp(2.4rem,3.6vw,3.4rem)]">{t('Show us the problem')}</h1>
+                <p className="mt-2 text-lg text-muted">{t('Stand a few steps back, so the street around it is in the picture.')}</p>
+              </div>
               <FileUpload value={files} onChange={setFiles} maxFiles={1} maxSizeMB={20} multi={false} />
-              {attachment && !mediaError && <p role="status" className="text-muted">{photo ? 'Uploaded and ready.' : 'Uploading…'}</p>}
+              {attachment && !mediaError && <p role="status" className="text-muted">{photo ? t('Uploaded and ready.') : t('Uploading…')}</p>}
               {mediaError && attachment && (
-                <Notice late role="alert" title="The file did not upload" action={<button type="button" onClick={() => startUpload(attachment)} className={plainButton}>Try again</button>}>
+                <Notice late role="alert" title={t('The file did not upload')} action={<button type="button" onClick={() => startUpload(attachment)} className={plainButton}>{t('Try again')}</button>}>
                   {mediaError}
                 </Notice>
               )}
-            </div>
+            </>
           )}
 
           {step === 2 && (
-            <div className="space-y-9">
+            <>
               <fieldset>
-                <legend className="font-display text-[1.9rem] leading-tight">What kind of problem is it?</legend>
-                <div className="mt-4 border-t-[1.5px] border-sage">
-                  {CATEGORIES.map(([name, examples]) => (
-                    <label key={name} className="grid cursor-pointer grid-cols-[22px_1fr] items-center gap-x-4 border-b border-line px-2 py-3 transition-colors hover:bg-sage/20 has-[:checked]:bg-sage/30 sm:grid-cols-[22px_240px_1fr]">
-                      <input type="radio" name="category" value={name} checked={category === name} onChange={() => setCategory(name)} className="h-5 w-5" />
-                      <span className="text-lg font-semibold">{name}</span>
-                      <span className="col-start-2 text-muted sm:col-start-3">{examples}</span>
+                <legend className="mb-4 text-[clamp(2rem,3vw,2.8rem)] font-bold leading-none tracking-tight">{t('What is it?')}</legend>
+                <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
+                  {KINDS.map(k => (
+                    <label key={k.id} className="cursor-pointer rounded-[28px] p-1.5 text-center transition-colors has-[:checked]:bg-pink has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-forest">
+                      <input type="radio" name="category" value={k.category} checked={category === k.category} onChange={() => setCategory(k.category)} className="sr-only" />
+                      <Scene category={k.category} close className="aspect-square w-full rounded-[22px]" />
+                      <span className="block truncate py-1.5 text-lg font-bold">{t(k.name)}</span>
                     </label>
                   ))}
                 </div>
+                <p className="mt-2 text-muted">{t(kind.examples)}</p>
               </fieldset>
 
               <div>
-                <label htmlFor="issue-description" className="mb-3 block font-display text-[1.9rem] leading-tight">What should the crew know?</label>
+                <label htmlFor="issue-description" className="mb-2 block text-2xl font-bold tracking-tight">{t('What should the team know?')}</label>
                 <textarea
-                  id="issue-description"
-                  name="description"
-                  required
-                  rows={5}
-                  maxLength={2000}
-                  placeholder="A big pothole outside the station gate. Bikes swerve around it."
-                  value={description}
-                  onChange={e => { setDescription(e.target.value); setDescriptionMissing(false); }}
-                  aria-describedby="issue-description-hint"
-                  className="field"
+                  id="issue-description" name="description" required rows={4} maxLength={2000}
+                  placeholder={t('A big pothole outside the station gate. Bikes swerve around it.')}
+                  value={description} onChange={e => { setDescription(e.target.value); setDescriptionMissing(false); }}
+                  aria-describedby="issue-description-hint" className="field !rounded-[28px] !py-4 text-lg"
                 />
-                <p id="issue-description-hint" className="mt-2 flex justify-between gap-4 text-sm text-muted">
-                  <span>A sentence or two is enough. A landmark helps.</span>
-                  <span className={`tnum ${description.length > 1800 ? 'marked' : ''}`}>{description.length} of 2000</span>
+                <p id="issue-description-hint" className="mt-2 flex justify-between gap-4 text-muted">
+                  <span>{t('A sentence or two is enough. A landmark helps.')}</span>
+                  {description.length > 1800 && <span className="tnum marked">{t('{n} of 2000', { n: description.length })}</span>}
                 </p>
-                {descriptionMissing && <p role="alert" className="mt-1 w-fit marked">Write a short description before going on.</p>}
+                {descriptionMissing && <p role="alert" className="mt-1 w-fit marked">{t('Write a short description before going on.')}</p>}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-y border-line py-4">
-                <Mic size={22} aria-hidden="true" className={voice.recording ? 'animate-pulse' : 'text-forest'} />
+              <div className="tile flex flex-wrap items-center gap-x-5 gap-y-3 !p-4">
+                <span className={`grid h-14 w-14 place-items-center rounded-full ${voice.recording ? 'animate-pulse bg-pink' : 'bg-white'}`}><Mic size={24} aria-hidden="true" /></span>
                 <div className="min-w-0 flex-1">
-                  <h3 className="font-semibold">Or say it</h3>
-                  <p role="status" className="text-sm text-muted">
-                    {!voice.supported ? 'This browser cannot record sound.'
-                      : voice.starting ? 'Waiting for the microphone…'
-                      : voice.recording ? <span className="marked">Recording, {voice.duration} of {MAX_RECORDING_SECONDS} seconds</span>
-                      : voice.blobUrl ? `Voice note, ${voice.duration} seconds`
-                      : 'Add a voice note, in any language.'}
+                  <h2 className="text-xl">{t('Or say it')}</h2>
+                  <p role="status" className="mt-1 text-muted">
+                    {!voice.supported ? t('This browser cannot record sound.')
+                      : voice.starting ? t('Waiting for the microphone…')
+                      : voice.recording ? t('Recording, {n} of {max} seconds', { n: voice.duration, max: MAX_RECORDING_SECONDS })
+                      : voice.blobUrl ? t('Voice note, {n} seconds', { n: voice.duration })
+                      : t('Add a voice note, in any language.')}
                   </p>
                 </div>
                 {voice.blobUrl && !voice.recording && (
                   <>
-                    <button type="button" className={plainButton} onClick={voice.playing ? voice.stopPlayback : voice.playRecording}>
-                      {voice.playing ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}{voice.playing ? 'Stop' : 'Play'}
+                    <button type="button" className="btn btn-sm btn-white" onClick={voice.playing ? voice.stopPlayback : voice.playRecording}>
+                      {voice.playing ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}{voice.playing ? t('Stop') : t('Play')}
                     </button>
-                    <button type="button" className={plainButton} onClick={voice.clearRecording}><X size={15} aria-hidden="true" />Delete</button>
+                    <button type="button" className="btn btn-sm btn-white" onClick={voice.clearRecording}><X size={15} aria-hidden="true" />{t('Delete')}</button>
                   </>
                 )}
-                <button type="button" onClick={voice.recording ? voice.stopRecording : voice.startRecording} disabled={!voice.supported || voice.starting} className={`btn btn-sm ${voice.recording ? 'btn-dark' : ''}`}>
-                  {voice.recording ? 'Stop recording' : voice.blobUrl ? 'Record again' : 'Record'}
+                <button type="button" onClick={voice.recording ? voice.stopRecording : voice.startRecording} disabled={!voice.supported || voice.starting} className={`btn ${voice.recording ? 'btn-dark' : 'btn-white'}`}>
+                  {voice.recording ? t('Stop recording') : voice.blobUrl ? t('Record again') : t('Record')}
                 </button>
                 {voice.error && <p role="alert" className="w-full"><span className="marked">{voice.error}</span></p>}
               </div>
-            </div>
+            </>
           )}
 
           {step === 3 && (
-            <div className="space-y-5">
-              <h2 className="text-[1.9rem]">Where is it?</h2>
+            <>
+              <h1 className="text-[clamp(2.4rem,3.6vw,3.4rem)]">{t('Where is it?')}</h1>
               {photo?.latitude != null && photo.longitude != null && (
                 insideCity(photo.latitude, photo.longitude)
-                  ? <Notice title="Your photo knows where it was taken" action={<button type="button" onClick={usePhotoLocation} className={plainButton}>Use that place</button>}>You can still move the pin afterwards.</Notice>
-                  : <p className="text-muted">Your photo was taken outside {CITY_NAME}, so its place is not offered.</p>
+                  ? <Notice title={t('Your photo knows where it was taken')} action={<button type="button" onClick={usePhotoLocation} className={plainButton}>{t('Use that place')}</button>}>{t('You can still move the pin afterwards.')}</Notice>
+                  : <p className="text-muted">{t('Your photo was taken outside {city}, so its place is not offered.', { city: CITY_NAME })}</p>
               )}
+              {locationConfirmed && !outsideCity && <SameSpot category={category} latitude={latitude} longitude={longitude} />}
               <MapPicker value={locationConfirmed ? { latitude, longitude, address } : undefined} onChange={handleLocationChange} />
               {outsideCity && (
-                <Notice late role="alert" title={`This pin is outside ${CITY_NAME}`}>UrbanPulse only handles problems inside the city. Move the pin to where the problem is.</Notice>
+                <Notice late role="alert" title={t('This pin is outside {city}', { city: CITY_NAME })}>{t('UrbanPulse only handles problems inside the city. Move the pin to where the problem is.')}</Notice>
               )}
               {((mediaError && attachment) || voiceError) && (
                 <Notice
                   late role="alert"
-                  title={`${mediaError && attachment ? 'Your file' : 'Your voice note'} did not upload`}
+                  title={mediaError && attachment ? t('Your file did not upload') : t('Your voice note did not upload')}
                   action={(
                     <div className="flex gap-3">
-                      <button type="button" disabled={submitting} onClick={() => handleSubmit()} className={plainButton}>Try again</button>
-                      <button type="button" disabled={submitting} onClick={() => handleSubmit(true)} className={plainButton}>Send without it</button>
+                      <button type="button" disabled={submitting} onClick={() => handleSubmit()} className={plainButton}>{t('Try again')}</button>
+                      <button type="button" disabled={submitting} onClick={() => handleSubmit(true)} className={plainButton}>{t('Send without it')}</button>
                     </div>
                   )}
                 >
                   {mediaError && attachment ? mediaError : voiceError}
                 </Notice>
               )}
-            </div>
+            </>
           )}
+        </div>
 
-          <div className="mt-10 flex items-center justify-between gap-4 border-t border-line pt-6">
-            {step > 1 ? <button type="button" onClick={() => goToStep((step - 1) as Step)} className="btn">Back</button> : <span />}
-            {step < 3
-              ? <button type="button" onClick={next} className="btn btn-main">{step === 1 && !attachment ? 'Go on without a photo' : `Next: ${STEPS[step][0].toLowerCase()}`}</button>
-              : <Button loading={submitting} disabled={outsideCity} onClick={() => handleSubmit()}>{submitting ? 'Sending…' : 'Send the report'}</Button>}
-          </div>
-          {step === 3 && !locationConfirmed && <p role="status" className="mt-3 text-right text-sm text-muted">Pin the spot first, then send.</p>}
+        <div className="sticky bottom-24 z-10 mt-8 flex items-center justify-between gap-4 rounded-[36px] bg-white/90 py-3 backdrop-blur lg:bottom-0 lg:pb-0">
+          <button type="button" onClick={() => (step > 1 ? goToStep((step - 1) as Step) : navigate('/citizen'))} className="btn"><ArrowLeft size={20} aria-hidden="true" />{t('Back')}</button>
+          {step === 3 && !locationConfirmed && <p role="status" className="ml-auto text-muted">{t('Pin the spot first, then send.')}</p>}
+          {step < 3
+            ? <button type="button" onClick={next} className="btn btn-main">{step === 1 ? (attachment ? t('Next') : t('Go on without a photo')) : t('Next: the place')}</button>
+            : <Button loading={submitting} disabled={outsideCity} onClick={() => handleSubmit()}>{submitting ? t('Sending…') : t('Send the report')}</Button>}
         </div>
       </div>
-    </Page>
+    </div>
   );
 };

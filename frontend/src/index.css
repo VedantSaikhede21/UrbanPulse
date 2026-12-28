@@ -5,6 +5,7 @@
 @tailwind utilities;
 
 @layer base {
+  :root { --text-font: 'Anek Latin'; --title-font: 'Gloock'; }
   *, *::before, *::after { border-color: theme('colors.line'); }
   body { @apply bg-paper text-ink font-sans text-base antialiased; }
   h1, h2 { @apply font-display font-normal; letter-spacing: -0.012em; line-height: 1.04; }
@@ -55,6 +56,31 @@
   .segmented > [aria-pressed='true'], .segmented > [aria-selected='true'], .segmented > [aria-current='page'] { @apply bg-forest text-paper; }
 }
 
+/* ---------- the resident app ----------
+   One rounded family, white ground, filled shapes in place of hairlines. The
+   parts of kit.tsx keep their markup and only change clothes in here. */
+@layer components {
+  .app { --text-font: 'Baloo 2'; --title-font: 'Baloo 2'; @apply bg-white font-sans font-medium; }
+  .app h1, .app h2, .app h3, .app .font-display { @apply font-bold; letter-spacing: -0.02em; line-height: 1; }
+  .app .btn { @apply h-[52px] border-0 bg-leaf px-6 text-[1.125rem] font-bold hover:bg-[#d6e3cf]; }
+  .app .btn-main { @apply bg-pink hover:bg-petal; }
+  .app .btn-dark { @apply bg-forest text-white hover:bg-ink; }
+  .app .btn-white { @apply bg-white hover:bg-leaf; }
+  .app .btn-sm { @apply h-10 px-4 text-base; }
+  .app .field { @apply min-h-[52px] rounded-[20px] border-2 border-transparent bg-leaf px-5 hover:border-sage; }
+  .app .field:focus { box-shadow: none; border-color: theme('colors.forest'); }
+  .app .tile .field { @apply bg-white; }
+  .app .segmented { @apply border-0 bg-leaf p-1.5; }
+  .app .segmented > * { @apply h-10 text-base font-bold; }
+  .app .panel { @apply rounded-[24px] border-0 bg-leaf; }
+  .app .link { @apply decoration-2; }
+  .app .marked { @apply rounded-full bg-none px-2.5 font-bold; background: theme('colors.pink'); }
+  .app .tile { @apply relative rounded-[32px] bg-leaf p-6; }
+  .app .rows { @apply rounded-[32px] border-0 bg-leaf px-7 py-2; }
+  .app .rows > * { border-color: rgb(157 183 154 / 0.45); }
+  .app .rows > :last-child { border-bottom: 0; }
+}
+
 @layer utilities {
   .scrollbar-thin { scrollbar-width: thin; scrollbar-color: theme('colors.sage') transparent; }
   .tnum { font-variant-numeric: tabular-nums; }
@@ -75,6 +101,30 @@
 .leaflet-container .leaflet-popup-tip { background: #fbfcf8; }
 .leaflet-attribution-flag { display: none !important; }
 .custom-map-marker { background: none; border: 0; }
+
+/* ---------- the street scenes ---------- */
+.scene [class^='a-'] { transform-box: fill-box; transform-origin: 50% 100%; animation-play-state: paused; }
+.moves:hover .scene [class^='a-'], .moves:focus-visible .scene [class^='a-'], .scene.playing [class^='a-'] { animation-play-state: running; }
+.scene .a-bump { animation: scene-bump 0.7s ease-in-out infinite; }
+.scene .a-splash { transform-origin: 0 100%; animation: scene-splash 0.7s ease-out infinite; }
+.scene .a-wind { animation: scene-wind 0.7s linear infinite; }
+.scene .a-drop { animation: scene-drop 0.9s ease-in-out infinite alternate; }
+.scene .a-jet { animation: scene-jet 0.5s ease-in-out infinite alternate; }
+.scene .a-walk { animation: scene-walk 0.55s ease-in-out infinite alternate; }
+.scene .a-hop { animation: scene-hop 0.9s ease-in-out infinite; }
+.scene .a-tail { animation: scene-walk 0.4s ease-in-out infinite alternate; }
+.scene .a-swing { transform-origin: 0 50%; animation: scene-swing 1.4s ease-in-out infinite alternate; }
+.scene .a-spark { animation: scene-spark 1.1s steps(1) infinite; }
+.scene .a-sway { animation: scene-swing 1.6s ease-in-out infinite alternate; }
+@keyframes scene-bump { 0%, 100% { transform: none; } 35% { transform: translateY(-9px) rotate(-3deg); } 60% { transform: translateY(2px) rotate(1deg); } }
+@keyframes scene-splash { 0% { transform: scale(0.6); } 50% { transform: scale(1.15); } 100% { transform: none; } }
+@keyframes scene-wind { 0% { transform: none; } 50% { transform: translateX(-16px); } }
+@keyframes scene-drop { to { transform: translateY(-7px); } }
+@keyframes scene-jet { to { transform: scaleY(1.05); } }
+@keyframes scene-walk { to { transform: translateY(-3px) rotate(1.5deg); } }
+@keyframes scene-hop { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(-10px) rotate(-6deg); } }
+@keyframes scene-swing { to { transform: rotate(3.5deg); } }
+@keyframes scene-spark { 0%, 40%, 60% { opacity: 1; } 20%, 50%, 80% { opacity: 0; } }
 
 @keyframes sheet-in { from { transform: translateX(60px); opacity: 0; } }
 

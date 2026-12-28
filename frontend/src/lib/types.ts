@@ -31,6 +31,25 @@ export interface Ticket {
   expected_resolution_at?: string | null;
   // Set once the ticket passed its deadline and was escalated.
   escalated_at?: string | null;
+  // The reporter's answer to "is it really fixed?"; null while unanswered.
+  resident_verdict?: 'fixed' | 'not_fixed' | null;
+  reopened_count?: number;
+  support_count?: number;
+  processing_state?: string;
+}
+
+/** What anyone may see of a report. */
+export interface PublicTicket {
+  id: string;
+  category: string;
+  severity: string;
+  description?: string | null;
+  status: string;
+  latitude: number;
+  longitude: number;
+  created_at?: string | null;
+  expected_resolution_at?: string | null;
+  support_count?: number;
 }
 
 export interface Ward {

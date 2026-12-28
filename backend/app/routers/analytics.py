@@ -93,6 +93,7 @@ async def city_summary(db: Session = Depends(get_db)):
                     count(*) FILTER (WHERE status NOT IN ('resolved', 'verified')) AS open,
                     count(*) FILTER (WHERE status IN ('resolved', 'verified')) AS fixed,
                     count(*) FILTER (WHERE status = 'verified') AS verified,
+                    count(*) FILTER (WHERE resident_verdict = 'fixed') AS confirmed,
                     count(*) FILTER (WHERE status NOT IN ('resolved', 'verified')
                                        AND expected_resolution_at < now()) AS overdue,
                     count(*) FILTER (WHERE status NOT IN ('resolved', 'verified')

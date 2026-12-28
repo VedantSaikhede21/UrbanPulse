@@ -3,6 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './city.css';
 import { getDefaultMap, setDefaultMap } from '../../lib/preferences';
 import { CITY, CityEngine, TOWN, loadCity, type CityReport } from './engine';
+import { t } from '../../lib/i18n';
 import { iconFor, kindName } from './kinds';
 
 export interface CityMapItem extends Omit<CityReport, 'icon'> {
@@ -18,10 +19,6 @@ interface Props {
   /** This computer cannot draw the map. */
   onFail: () => void;
 }
-
-const KindIcon = ({ category }: { category: string }) => (
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={iconFor(category)} /></svg>
-);
 
 /** The city map in 3D, with every report on it. */
 export default function CityMap({ items, heat, moving, onFail }: Props) {
@@ -97,38 +94,38 @@ export default function CityMap({ items, heat, moving, onFail }: Props) {
   return (
     <div ref={frame} className="city">
       <div ref={box} className={`city-map ${drawn ? 'on' : ''}`} />
-      {!drawn && <p role="status" className="city-wait">Drawing the city</p>}
+      {!drawn && <p role="status" className="city-wait">{t(t('Drawing the city'))}</p>}
       {drawn && engine && (
         <>
-          <div className="city-box city-where"><strong>{place.title}</strong><span>{place.note}</span></div>
+          <div className="city-box city-where"><strong>{place.title}</strong><span>{t(place.note)}</span></div>
           {kinds.length > 0 && (
-            <div role="group" aria-label="Go to the next report of a type" className="city-box city-kinds">
+            <div role="group" aria-label={t(t('Go to the next report of a type'))} className="city-box city-kinds">
               {kinds.map(([category, count]) => (
-                <button key={category} type="button" title="Go to the next one" onClick={() => next(category)}>
-                  <i><KindIcon category={category} /></i><span>{kindName(category)}</span><b>{count}</b>
+                <button key={category} type="button" title={t(t('Go to the next one'))} onClick={() => next(category)}>
+                  <img src={iconFor(category)} alt="" /><span>{kindName(category)}</span><b>{count}</b>
                 </button>
               ))}
             </div>
           )}
           {open.length > 0 && (
-            <section className="city-box city-card" aria-live="polite" aria-label="Chosen report">
-              <button type="button" aria-label="Close" onClick={() => setChosen([])}>×</button>
+            <section className="city-box city-card" aria-live="polite" aria-label={t(t('Chosen report'))}>
+              <button type="button" aria-label={t(t('Close'))} onClick={() => setChosen([])}>×</button>
               <ul className="space-y-4">{open.map(i => <li key={i.id}>{i.popup}</li>)}</ul>
             </section>
           )}
           <div className="city-box city-go">
-            <button type="button" className="main" onClick={() => go(TOWN)}>Fly into Kharghar</button>
-            <button type="button" onClick={() => go(CITY)}>Whole city</button>
-            <button type="button" aria-pressed={photo} onClick={() => { setDefaultMap(photo ? 'street' : 'satellite'); setPhotoTrouble(false); setPhoto(!photo); }}>Satellite</button>
+            <button type="button" className="main" onClick={() => go(TOWN)}>{t(t('Fly into Kharghar'))}</button>
+            <button type="button" onClick={() => go(CITY)}>{t(t('Whole city'))}</button>
+            <button type="button" aria-pressed={photo} onClick={() => { setDefaultMap(photo ? 'street' : 'satellite'); setPhotoTrouble(false); setPhoto(!photo); }}>{t(t('Satellite'))}</button>
           </div>
-          {photo && photoTrouble && <p role="status" className="city-box city-trouble">The satellite picture could not load. The marks are still in the right place.</p>}
+          {photo && photoTrouble && <p role="status" className="city-box city-trouble">{t(t('The satellite picture could not load. The marks are still in the right place.'))}</p>}
           <div className="city-box city-tools">
-            <button type="button" aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'} onClick={() => (full ? document.exitFullscreen() : frame.current?.requestFullscreen?.())}>
+            <button type="button" aria-label={full ? t('Leave full screen') : t('Full screen')} title={full ? t('Leave full screen') : t('Full screen')} onClick={() => (full ? document.exitFullscreen() : frame.current?.requestFullscreen?.())}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
             </button>
-            <button type="button" aria-label="Zoom in" onClick={() => engine.zoomBy(.8)}>+</button>
-            <button type="button" aria-label="Zoom out" onClick={() => engine.zoomBy(-.8)}>&minus;</button>
-            <button type="button" aria-label="Turn the view" title="Turn the view" onClick={() => engine.turn()}>&#8635;</button>
+            <button type="button" aria-label={t(t('Zoom in'))} onClick={() => engine.zoomBy(.8)}>+</button>
+            <button type="button" aria-label={t(t('Zoom out'))} onClick={() => engine.zoomBy(-.8)}>&minus;</button>
+            <button type="button" aria-label={t(t('Turn the view'))} title={t(t('Turn the view'))} onClick={() => engine.turn()}>&#8635;</button>
           </div>
         </>
       )}
