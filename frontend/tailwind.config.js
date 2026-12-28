@@ -19,7 +19,7 @@ export default {
         leaf: '#e7efe2', // tiles and fields in the resident app
       },
       fontFamily: {
-        // The resident app sets both to Baloo 2, see `.app` in index.css.
+        // The resident app sets both to a wide Anek, see `.app` in index.css.
         sans: ['var(--text-font)', 'system-ui', 'sans-serif'],
         display: ['var(--title-font)', 'Georgia', 'serif'],
       },

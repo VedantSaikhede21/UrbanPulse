@@ -57,11 +57,12 @@
 }
 
 /* ---------- the resident app ----------
-   One rounded family, white ground, filled shapes in place of hairlines. The
-   parts of kit.tsx keep their markup and only change clothes in here. */
+   One wide family, white ground, filled shapes in place of hairlines. The
+   parts of kit.tsx keep their markup and only change clothes in here. The
+   pages on the 3D desk have their own clothes, see components/desk/desk.css. */
 @layer components {
-  .app { --text-font: 'Baloo 2'; --title-font: 'Baloo 2'; @apply bg-white font-sans font-medium; }
-  .app h1, .app h2, .app h3, .app .font-display { @apply font-bold; letter-spacing: -0.02em; line-height: 1; }
+  .app { --text-font: 'Anek Latin', 'Anek Devanagari'; --title-font: 'Anek Latin', 'Anek Devanagari'; @apply bg-white font-sans; font-stretch: 104%; }
+  .app h1, .app h2, .app h3, .app .font-display { @apply font-medium; font-stretch: 112%; letter-spacing: -0.025em; line-height: 1; }
   .app .btn { @apply h-[52px] border-0 bg-leaf px-6 text-[1.125rem] font-bold hover:bg-[#d6e3cf]; }
   .app .btn-main { @apply bg-pink hover:bg-petal; }
   .app .btn-dark { @apply bg-forest text-white hover:bg-ink; }
