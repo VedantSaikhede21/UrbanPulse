@@ -45,7 +45,7 @@ function newsOf(tickets: Ticket[]): News {
 }
 
 /** The plate on the door: the next deadline the city has to keep, else how the city is doing. */
-function plateOf(tickets: Ticket[], wards: WardHealthRow[]): Parameters<typeof plateSide>[0] {
+function plateOf(tickets: Ticket[], wards: WardHealthRow[] | null): Parameters<typeof plateSide>[0] {
   const next = tickets
     .filter(r => isOpenStatus(r.status) && !needsAnswer(r) && !r.is_duplicate && r.expected_resolution_at && !isOverdue(r))
     .sort((a, b) => a.expected_resolution_at!.localeCompare(b.expected_resolution_at!))[0];
@@ -57,6 +57,7 @@ function plateOf(tickets: Ticket[], wards: WardHealthRow[]): Parameters<typeof p
       lines: [at.toLocaleDateString(locale() ?? 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), kindName(next.category)],
     };
   }
+  if (!wards) return { top: t('The city today'), main: '', lines: [] };
   const score = avgUhs(wards);
   return { top: t('The city today'), main: score === null ? '?' : `${score.toFixed(0)} / 100`, lines: [t(uhsBand(score).label)] };
 }
@@ -74,7 +75,7 @@ export const CitizenDashboard: React.FC = () => {
   const { world, flat } = useDesk();
   const [tickets, setTickets] = useState<Ticket[] | null>(() => lastAnswer('/api/tickets') ?? null);
   const [joined, setJoined] = useState<PublicTicket[]>(() => lastAnswer('/api/me/joined') ?? []);
-  const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
+  const [wards, setWards] = useState<WardHealthRow[] | null>(() => lastAnswer('/api/analytics/wards') ?? null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -85,7 +86,7 @@ export const CitizenDashboard: React.FC = () => {
         ? t('Your session has expired. Sign in again to see your reports.')
         : t("We couldn't load your reports. Check your connection and try again.")));
     // These two are extra: the page works without them.
-    apiFetch('/api/analytics/wards').then(res => (res.ok ? res.json() : [])).then(setWards).catch(() => {});
+    apiFetch('/api/analytics/wards').then(res => (res.ok ? res.json() : [])).then(setWards).catch(() => setWards(old => old ?? []));
     apiFetch('/api/me/joined').then(res => (res.ok ? res.json() : [])).then(setJoined).catch(() => {});
   }, []);
   useEffect(load, [load]);
@@ -208,7 +209,7 @@ export const CitizenDashboard: React.FC = () => {
   const latest = useMemo<[number, number] | null>(() => (pins[0] ? [pins[0].latitude, pins[0].longitude] : null), [pins[0]?.id]);
   const near = useNear(latest, ownIds);
   const nearCount = near.reports?.length ?? 0;
-  const score = avgUhs(wards);
+  const score = avgUhs(wards ?? []);
 
   if (error && !tickets) {
     return <div className="desk"><div className="relative z-[1] pt-24"><LoadError title={t('Your reports did not load')} message={error} onRetry={load} /></div></div>;
@@ -264,8 +265,10 @@ export const CitizenDashboard: React.FC = () => {
             <section aria-label={t('The city today')}>
               <Link to="/citizen/ward-health" className="group block">
                 <h2 className="text-[clamp(2rem,3vw,3rem)]">{t('The city today')}</h2>
+                {!wards ? <div className="skeleton mt-3 h-[clamp(7rem,15vw,15rem)] w-3/4" role="status" aria-label={t('Loading area scores')} /> : <>
                 <p className="mt-3 text-[clamp(7rem,15vw,15rem)] font-medium leading-[.85] tracking-[-.04em] text-forest [font-stretch:112%]">{score === null ? '?' : score.toFixed(0)}<span className="text-[.2em] tracking-normal text-muted"> / 100</span></p>
                 <p className="mt-6"><span className="font-semibold">{t(uhsBand(score).label)}.</span> <span className="underline underline-offset-4 group-hover:decoration-2">{t('See every area')}</span></p>
+                </>}
               </Link>
             </section>
             {joined.length > 0 && (

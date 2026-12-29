@@ -246,7 +246,7 @@ export const PublicMap: React.FC = () => {
       <Figures items={[
         { label: t('Open now'), value: summary?.open },
         { label: t('Fixed'), value: summary?.fixed, note: summary && t('{n} confirmed by residents', { n: summary.confirmed ?? 0 }) },
-        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? t('No score yet') : t('Out of 100, higher is better')) },
+        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(0)) : null, note: updatedAt && (cityScore === null ? t('No score yet') : t('Out of 100, higher is better')) },
         { label: t('Areas covered'), value: updatedAt ? wards.length : null },
       ]} />
 
