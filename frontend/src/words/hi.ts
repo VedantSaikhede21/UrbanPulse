@@ -448,6 +448,7 @@ const words: Record<string, string> = {
   'Where is it?': 'यह कहाँ है?',
   'Who should get it': 'यह किसे मिले',
   'Whole city': 'पूरा शहर',
+  'Whom to call': 'किसे कॉल करें',
   'Why it is open again': 'यह फिर से क्यों खुली',
   'Why it needs a check': 'इसकी जाँच क्यों चाहिए',
   'Why this priority': 'यह प्राथमिकता क्यों',

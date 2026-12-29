@@ -166,6 +166,8 @@ export const PublicMap: React.FC = () => {
   if (error && !updatedAt) return <LoadError title={t('The live map did not load')} message={error} onRetry={loadData} />;
 
   const alerts = pulse?.pulse_alerts ?? [];
+  /** Each city body once, with its numbers. */
+  const bodies = [...new Map(wards.flatMap(w => (w.civic_body ? [[w.civic_body, w.helplines] as const] : [])))];
   const picks: [string, string, number][] = [
     ['all', t('All'), tickets.length],
     ['open', t('Open'), tickets.filter(r => isOpenStatus(r.status)).length],
@@ -261,11 +263,7 @@ export const PublicMap: React.FC = () => {
                     <span className="font-display text-[2rem] leading-none tnum">{w.uhs_score === null ? <span className="text-sage">?</span> : w.uhs_score.toFixed(0)}</span>
                     <div>
                       <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{areaWords(w)}</span></p>
-                      {w.civic_body && (
-                        <p className="text-sm text-muted">
-                          {w.civic_body}. {t('Call')} {w.helplines.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`tel:${n}`} className="link">{n}</a></React.Fragment>)}
-                        </p>
-                      )}
+                      {w.civic_body && <p className="text-sm text-muted">{w.civic_body}</p>}
                       {w.note && <p className="text-sm text-muted">{w.note}</p>}
                     </div>
                   </li>
@@ -273,9 +271,21 @@ export const PublicMap: React.FC = () => {
               })}
             </ul>
           </Section>
+          <div className="space-y-14">
           <Section title={t('What is open most')}>
             <Bars rows={(pulse?.trending_categories ?? []).map(c => ({ label: kindName(c.category), value: c.count }))} empty={t('No open reports right now.')} />
           </Section>
+          <Section title={t('Whom to call')}>
+            <ul className="border-t-[1.5px] border-sage">
+              {bodies.map(([name, helplines]) => (
+                <li key={name} className="border-b border-line py-4">
+                  <p className="font-semibold">{name}</p>
+                  <p className="mt-2 flex flex-wrap gap-2">{helplines.map(n => <a key={n} href={`tel:${n}`} className="btn btn-sm tnum">{t('Call')} {n}</a>)}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+          </div>
         </div>
       )}
       </div>
