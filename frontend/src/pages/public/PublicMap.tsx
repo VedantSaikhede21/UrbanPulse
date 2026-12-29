@@ -11,7 +11,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, lastAnswer } from '../../lib/api';
-import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
+import { areaWords, avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
 import { BaseMap } from '../../components/map/BaseMap';
 import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
@@ -246,13 +246,13 @@ export const PublicMap: React.FC = () => {
       <Figures items={[
         { label: t('Open now'), value: summary?.open },
         { label: t('Fixed'), value: summary?.fixed, note: summary && t('{n} confirmed by residents', { n: summary.confirmed ?? 0 }) },
-        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? t('Not enough reports yet') : t('Out of 100, higher is better')) },
+        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? t('No score yet') : t('Out of 100, higher is better')) },
         { label: t('Areas covered'), value: updatedAt ? wards.length : null },
       ]} />
 
       {wards.length > 0 && (
         <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <Section title={t('Area by area')} note={<>{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('Area edges are approximate, not official ward lines.')}</>}>
+          <Section title={t('Area by area')} note={<>{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('An area gets a score once it has {n} reports.', { n: 5 })} {t('Area edges are approximate, not official ward lines.')}</>}>
             <ul className="border-t-[1.5px] border-sage">
               {wards.map(w => {
                 const band = uhsBand(w.uhs_score);
@@ -260,7 +260,7 @@ export const PublicMap: React.FC = () => {
                   <li key={w.id} className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-4 border-b border-line py-4">
                     <span className="font-display text-[2rem] leading-none tnum">{w.uhs_score === null ? <span className="text-sage">?</span> : w.uhs_score.toFixed(0)}</span>
                     <div>
-                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{t(band.label)}</span></p>
+                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{areaWords(w)}</span></p>
                       {w.civic_body && (
                         <p className="text-sm text-muted">
                           {w.civic_body}. {t('Call')} {w.helplines.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`tel:${n}`} className="link">{n}</a></React.Fragment>)}

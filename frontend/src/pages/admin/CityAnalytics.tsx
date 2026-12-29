@@ -5,22 +5,24 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { countBy, statusRows } from '../../lib/counts';
 import { isDone, isOpen, isOverdue, useLoad } from '../../lib/staff';
 import { plural } from '../../lib/time';
+import type { WardHealthRow } from '../../lib/uhs';
 import type { CityPulse, Ticket } from '../../lib/types';
 
 export const CityAnalytics: React.FC = () => {
   useDocumentTitle('City overview');
   const { data, error, loading, reload } = useLoad(async get => {
-    const [tickets, pulse] = await Promise.all([
+    const [tickets, pulse, wards] = await Promise.all([
       get<Ticket[]>('/api/tickets'),
       get<CityPulse>('/api/analytics/city-pulse'),
+      get<WardHealthRow[]>('/api/analytics/wards'),
     ]);
-    return { tickets, pulse };
+    return { tickets, pulse, wards };
   });
 
   if (loading) return <Spinner label="Loading the city overview" />;
   if (!data) return <LoadError title="The city overview did not load" message={error!} onRetry={reload} />;
 
-  const { tickets, pulse } = data;
+  const { tickets, pulse, wards } = data;
   const critical = pulse.critical_wards;
   const late = tickets.filter(t => isOverdue(t)).length;
 
@@ -41,7 +43,7 @@ export const CityAnalytics: React.FC = () => {
         { label: 'Critical areas', value: critical },
       ]} />
       <div className="grid gap-x-16 gap-y-12 lg:grid-cols-2">
-        <WardLeaderboard wards={pulse.wards} />
+        <WardLeaderboard wards={wards} />
         <div className="space-y-12">
           <Section title="Open most right now">
             <Bars rows={pulse.trending_categories.map(c => ({ label: c.category, value: c.count }))} empty="No open reports to rank." />

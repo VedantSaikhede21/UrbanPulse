@@ -5,7 +5,8 @@ import { Bars, Figures, LoadError, Page, RefreshError, Section, Spinner } from '
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { isDone, useLoad } from '../../lib/staff';
 import { countBy, statusRows } from '../../lib/counts';
-import type { Ticket, Ward } from '../../lib/types';
+import type { WardHealthRow } from '../../lib/uhs';
+import type { Ticket } from '../../lib/types';
 
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 
@@ -14,7 +15,7 @@ export const DepartmentAnalytics: React.FC = () => {
   const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, wards] = await Promise.all([
       get<Ticket[]>('/api/tickets'),
-      get<Ward[]>('/api/analytics/wards'),
+      get<WardHealthRow[]>('/api/analytics/wards'),
     ]);
     return { tickets, wards };
   });
