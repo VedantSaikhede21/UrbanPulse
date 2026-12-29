@@ -184,7 +184,7 @@ const words: Record<string, string> = {
   'Name': 'नाव',
   'Name updated': 'नाव बदलले',
   'Needs attention': 'लक्ष हवे',
-  'Needs review': 'तपासणी हवी',
+  'Being checked': 'तपासणी सुरू आहे',
   'Network error': 'नेटवर्कची अडचण',
   'New': 'नवीन',
   'New password': 'नवीन पासवर्ड',

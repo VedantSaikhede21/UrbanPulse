@@ -24,7 +24,7 @@ const FILTERS: { key: StatusFilter; label: string }[] = [
   { key: 'todo', label: 'To do' },
   { key: 'assigned', label: 'Assigned' },
   { key: 'in_progress', label: 'In progress' },
-  { key: 'needs_review', label: 'Checking' },
+  { key: 'needs_review', label: 'Being checked' },
 ];
 
 /** A repair photo that is chosen or uploaded but not yet accepted by the server. */
