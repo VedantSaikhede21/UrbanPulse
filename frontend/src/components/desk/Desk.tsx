@@ -85,7 +85,7 @@ export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) 
 export const MotionButton: React.FC = () => {
   const { flat, moving, setMoving } = useDesk();
   if (flat) return null;
-  return <button type="button" className="desk-link" aria-pressed={moving} onClick={() => setMoving(!moving)}>{moving ? t('Turn motion off') : t('Turn motion on')}</button>;
+  return <button type="button" className="desk-link" onClick={() => setMoving(!moving)}>{moving ? t('Turn motion off') : t('Turn motion on')}</button>;
 };
 
 /** Bends a sheet of 1800 by 1200 to four corners on the screen. */
