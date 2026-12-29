@@ -23,7 +23,7 @@ const ISSUES_URL = 'https://github.com/vedantsaikhede21/urbanpulse/issues';
 const SUPPORT_EMAIL = ((import.meta as any).env.VITE_SUPPORT_EMAIL as string | undefined)?.trim();
 
 export const Support: React.FC = () => {
-  useDocumentTitle('Support');
+  useDocumentTitle('Support', 'Answers about reporting a street problem in Navi Mumbai, and the helplines of the people who run your area.');
   const [areas, setAreas] = useState<WardHealthRow[] | null>(() => lastAnswer('/api/analytics/wards') ?? null);
   const { user, role } = useAuth();
   const isStaff = Boolean(user) && role !== 'citizen';

@@ -40,7 +40,7 @@ const mapReports = (all: PublicTicket[]) => all
   .slice(0, MAX_MARKERS);
 
 export const PublicMap: React.FC = () => {
-  useDocumentTitle('City map');
+  useDocumentTitle('City map', 'Every open, late and fixed street problem in Navi Mumbai on a 3D map, with a score for each area. No account needed.');
   // The map always shows the whole city, also for signed-in residents.
   const { role } = useAuth();
   const [tickets, setTickets] = useState<PublicTicket[]>(() => mapReports(lastAnswer(CITY_TICKETS_NEAR_URL) ?? []));

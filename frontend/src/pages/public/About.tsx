@@ -33,7 +33,7 @@ const BUILT_WITH = [
 ];
 
 export const About: React.FC = () => {
-  useDocumentTitle('How it works');
+  useDocumentTitle('How it works', 'How one photo of a street problem becomes a checked repair: read, compared, weighed, sent to the right department and fixed by a deadline.');
   const { user } = useAuth();
   return (
     <Page

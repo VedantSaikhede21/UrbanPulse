@@ -9,7 +9,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import '../../components/home/home.css';
 
 export const Landing: React.FC = () => {
-  useDocumentTitle('AI-Powered Civic Triage');
+  useDocumentTitle('AI-Powered Civic Triage', 'Report a pothole, a leak or a dead streetlight in Navi Mumbai with one photo. AI sends it to the right team, with a deadline you can follow.');
   return (
     <>
       {/* Outside .hm: its overflow rule would break the story's sticky stage. */}

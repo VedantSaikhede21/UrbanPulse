@@ -18,7 +18,7 @@ const EXAMPLE = STEPS.map(({ verb, result, detail, who }) => ({
 const REPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const LiveAgentTrace: React.FC = () => {
-  useDocumentTitle('Watch the agents');
+  useDocumentTitle('Watch the agents', 'See each decision the AI agents make about a report, one after the other, with the reason for it.');
   const { ticketId: routeTicketId } = useParams<{ ticketId?: string }>();
   const [searchParams] = useSearchParams();
   const [ticketId, setTicketId] = useState(() => routeTicketId || searchParams.get('ticketId') || '');
