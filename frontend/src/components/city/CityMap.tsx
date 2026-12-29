@@ -176,8 +176,8 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
         <button type="button" aria-label={wide ? t('Fly into Kharghar') : t('Whole city')} title={wide ? t('Fly into Kharghar') : t('Whole city')} disabled={!drawn} onClick={() => go(wide ? TOWN : CITY)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={wide ? 'M12 3v13M6 11l6 6 6-6M4 21h16' : 'M12 21V8M6 13l6-6 6 6M4 3h16'} /></svg>
         </button>
-        <button type="button" aria-label={t('Zoom in')} disabled={!drawn} onClick={() => engine?.zoomBy(.8)}>+</button>
-        <button type="button" aria-label={t('Zoom out')} disabled={!drawn} onClick={() => engine?.zoomBy(-.8)}>&minus;</button>
+        <button type="button" aria-label={t('Zoom in')} disabled={!drawn} onClick={() => engine?.step(true)}>+</button>
+        <button type="button" aria-label={t('Zoom out')} disabled={!drawn} onClick={() => engine?.step(false)}>&minus;</button>
         <button type="button" aria-label={t('Turn the view')} title={t('Turn the view')} disabled={!drawn} onClick={() => engine?.turn()}>&#8635;</button>
       </div>
       <div className="city-foot">

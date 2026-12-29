@@ -65,12 +65,10 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Seen straight from above when far away, leaning over as the buildings rise. */
 const lean = (zoom: number) => 55 * smooth(clamp((zoom - 15) / 1.9)) + 7 * clamp((zoom - 16.9) / 1.4);
-/** The camera moves in jumps, as in a game: hold, leap, hold. */
-const leaps = (t: number, n: number) => {
-  const k = Math.min(n - 1, Math.floor(t * n)), f = t * n - k;
-  return (k + (Math.tanh((f - .5) * 9) / Math.tanh(4.5) + 1) / 2) / n;
-};
+/** The three jumps from the whole city down to the street, and the stops of + and -. */
+const STOPS = [CITY.zoom, 13.1, 15, STREET];
 const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] - b[1]) * 110650);
+const middlePoint = (a: Point, b: Point): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 /** Where the buildings are. */
 const inTown = (lng: number, lat: number) => lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
 const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
@@ -228,6 +226,7 @@ export class CityEngine {
    */
   private listen() {
     const { box, map } = this, wheel = map.scrollZoom, signal = this.quit.signal;
+    wheel.setWheelZoomRate(1 / 150);
     box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) wheel.enable(); }, { signal });
     box.addEventListener('pointerdown', () => { this.stop(); wheel.enable(); }, { signal, capture: true });
     box.addEventListener('pointerleave', () => wheel.disable(), { signal });
@@ -348,7 +347,11 @@ export class CityEngine {
     this.map.easeTo({ ...to, duration: this.moving ? duration : 0, essential: true });
   }
 
-  zoomBy(step: number) { this.slide({ zoom: this.map.getZoom() + step }, 500); }
+  /** One stop closer or further away: three presses from the whole city to the street. */
+  step(closer: boolean) {
+    const z = this.map.getZoom(), stops = STOPS.filter(s => (closer ? s > z + .3 : s < z - .3));
+    this.slide({ zoom: (closer ? stops[0] : stops.pop()) ?? z + (closer ? .8 : -.8) }, 700);
+  }
   north() { this.slide({ bearing: 0 }); }
   turn() { this.slide({ bearing: this.map.getBearing() + 45 }); }
 
@@ -370,14 +373,14 @@ export class CityEngine {
   }
 
   /**
-   * A flight in leaps, like changing character in GTA 5: up in three, across in
-   * two, down in three, then a glide to street level. Close by, it just slides.
+   * A flight like changing character in GTA 5: up in one move, then down in three
+   * jumps, the last of which leans over the rising buildings. Close by, it just slides.
    */
   async fly(to: Place): Promise<boolean> {
     const { map } = this;
     this.stop();
     map.stop();
-    const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b0 = map.getBearing(), b1 = to.bearing ?? b0;
+    const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b1 = to.bearing ?? map.getBearing();
     if (!this.moving) { map.jumpTo(to); return true; }
     const far = metres(from, to.center);
     if (z0 > 14.8 && to.zoom > 14.8 && far < 700) {
@@ -401,18 +404,29 @@ export class CityEngine {
       };
       requestAnimationFrame(frame);
     });
-    const high = Math.max(this.farthest(), to.zoom < 13 ? to.zoom : 12.4);
+    /** From here to there, with the target growing in place. */
+    const move = (ms: number, center: Point, zoom: number, bearing: number) => {
+      const z = map.getZoom(), a = map.getCenter().toArray() as Point, b = map.getBearing(), still = Math.abs(zoom - z) < .01;
+      return phase(ms, t => {
+        const e = smooth(t), now = mix(z, zoom, e), k = still ? e : (1 - 2 ** (z - now)) / (1 - 2 ** (z - zoom));
+        return { center: [mix(a[0], center[0], k), mix(a[1], center[1], k)], zoom: now, bearing: mix(b, bearing, e) };
+      });
+    };
+    const hold = () => phase(180, () => ({ center: map.getCenter().toArray() as Point, zoom: map.getZoom() }));
+    const high = Math.max(this.farthest(), CITY.zoom);
     try {
-      this.above = true;
-      if (z0 > high + .3) await phase(1700, t => ({ center: from, zoom: mix(z0, high, leaps(t, 3)), bearing: mix(b0, 0, smooth(Math.min(1, t * 3))) }));
-      const z = map.getZoom(), start = map.getCenter().toArray() as Point;
-      if (far > 60) await phase(1000, t => { const k = leaps(t, 2); return { center: [mix(start[0], to.center[0], k), mix(start[1], to.center[1], k)], zoom: mix(z, high, k) }; });
-      if (to.zoom > 15) {
-        await phase(2300, t => ({ center: to.center, zoom: mix(high, 15, leaps(t, 3)) }));
-        this.above = false;
-        await phase(2000, t => ({ center: to.center, zoom: mix(15, to.zoom, smooth(t)), bearing: mix(0, b1, smooth(t)) }));
-      } else if (to.zoom > high + .1) {
-        await phase(1700, t => ({ center: to.center, zoom: mix(high, to.zoom, leaps(t, 2)) }));
+      this.above = z0 <= 15;
+      if (to.zoom <= high) await move(1500, to.center, high, 0);
+      else {
+        // Too far to the side to drop straight in: up first.
+        if (far > 40000 / 2 ** (z0 - high) && z0 > high + .3) { await move(1300, middlePoint(from, to.center), high, 0); await hold(); }
+        const down = [...STOPS.filter(s => s > map.getZoom() + .3 && s < to.zoom - .3), to.zoom];
+        for (const [i, zoom] of down.entries()) {
+          const last = i === down.length - 1;
+          this.above = zoom <= 15;
+          await move(last && zoom > 15 ? 1500 : 650, to.center, zoom, last && zoom > 15 ? b1 : 0);
+          if (!last) await hold();
+        }
       }
       this.stop();
       return true;
