@@ -206,7 +206,6 @@ const words: Record<string, string> = {
   'No score': 'गुण नाहीत',
   'No updates yet': 'अजून अपडेट नाहीत',
   'No, still broken': 'नाही, अजून खराब आहे',
-  'Not available': 'उपलब्ध नाही',
   'No score yet': 'अजून गुण नाहीत',
   'Not read': 'न वाचलेले',
   'Not saved': 'सेव्ह झाले नाही',
