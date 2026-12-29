@@ -1,5 +1,5 @@
 import { t } from '../../lib/i18n';
-import { KINDS, UNSORTED } from '../app/kinds';
+import { UNSORTED } from '../app/kinds';
 
 /** Plain name for each type of report. */
 const NAMES: Record<string, string> = {
@@ -12,5 +12,3 @@ const NAMES: Record<string, string> = {
 };
 
 export const kindName = (category: string) => t(NAMES[category] ?? category);
-/** The street scene for a type, as a round picture. */
-export const iconFor = (category: string) => `/app/v1/${KINDS.find(k => k.category === category)?.id ?? 'sign'}.svg`;

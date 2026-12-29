@@ -12,8 +12,10 @@ export interface CityReport {
   weight: number;
   open: boolean;
   late: boolean;
-  /** The drawing inside its mark: path data in a 24 by 24 box. */
-  icon: string;
+  /** The word on its card. */
+  name: string;
+  /** The resident's own photo, for their own reports. */
+  photo?: string | null;
   /** Read out for the mark. */
   label: string;
 }
@@ -24,6 +26,8 @@ type Data = [GeoJSON.FeatureCollection, TownData, Parameters<typeof townLayer>[1
 
 export const CITY: Place = { center: [73.052, 19.075], zoom: 10.9, bearing: 0 };
 export const TOWN: Place = { center: [73.0662, 19.0372], zoom: 16.9, bearing: -24 };
+/** What the page opens with: the town standing up, seen from the side. */
+const START: Place = { center: [73.0668, 19.0405], zoom: 16.35, bearing: -24 };
 const STREET = 16.9;
 /** Same as the layer's: from here on the buildings stand. */
 const POP = 16.1;
@@ -41,8 +45,6 @@ export function loadCity(): Promise<Data> {
     // The map draws its names with the page's fonts, so they have to be there first.
     document.fonts.load('500 16px "Anek Latin"').catch(() => []),
     document.fonts.load('24px Gloock').catch(() => []),
-    document.fonts.load('700 24px "Baloo 2"').catch(() => []),
-    document.fonts.load('500 16px "Baloo 2"').catch(() => []),
   ]).then(all => all.slice(0, 3) as unknown as Data).catch(e => { data = undefined; throw e; });
   return data;
 }
@@ -66,21 +68,20 @@ const leaps = (t: number, n: number) => {
 const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] - b[1]) * 110650);
 const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
 
+/** A small card on a stem: the photo or the type of one report, or how many there are. */
 function mark(reports: CityReport[]): HTMLButtonElement {
-  const el = document.createElement('button'), dot = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
+  const el = document.createElement('button'), card = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
   el.type = 'button';
   el.className = `city-mark${one ? '' : ' many'}${reports.some(r => r.late) ? ' late' : reports.some(r => r.open) ? '' : ' fixed'}`;
   el.setAttribute('aria-label', one ? one.label : t('{n} reports here', { n: reports.length }));
-  if (one) {
+  card.textContent = one ? one.name : String(reports.length);
+  if (one?.photo) {
     const picture = document.createElement('img');
     picture.alt = '';
-    picture.src = one.icon;
-    dot.append(picture);
-  } else {
-    dot.textContent = String(reports.length);
-    el.style.setProperty('--size', `${Math.min(74, 38 + reports.length * 1.6)}px`);
+    picture.onload = () => { card.replaceChildren(picture); el.classList.add('photo'); };
+    picture.src = one.photo;
   }
-  el.append(dot);
+  el.append(card);
   return el;
 }
 
@@ -114,8 +115,9 @@ export class CityEngine {
 
   constructor(private box: HTMLElement, [ground, town, drives]: Data, private events: Events) {
     this.map = new GlMap({
-      container: box, style: cityStyle(ground, fontsOf(box)), ...CITY, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
-      maxBounds: EDGES, attributionControl: { compact: true }, canvasContextAttributes: { antialias: true },
+      container: box, style: cityStyle(ground, fontsOf(box)), ...START, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
+      maxBounds: EDGES, attributionControl: false, // the page shows the credits
+      canvasContextAttributes: { antialias: true },
       pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
       transformCameraUpdate: ({ zoom }) => ({ pitch: this.above ? 0 : lean(zoom) }),
     });
@@ -131,10 +133,24 @@ export class CityEngine {
     map.on('error', e => { if ((e as { sourceId?: string }).sourceId === 'photo') events.onPhotoTrouble(true); else console.error(e.error); });
     map.on('data', e => { if ((e as { sourceId?: string; tile?: unknown }).sourceId === 'photo' && (e as { tile?: unknown }).tile) events.onPhotoTrouble(false); });
     map.on('webglcontextrestored', events.onLost);
+    this.makeRoom();
+    map.on('resize', () => this.makeRoom());
     this.listen();
     this.onScreen = new IntersectionObserver(([seen]) => { this.town.asleep = !seen.isIntersecting; map.triggerRepaint(); });
     this.onScreen.observe(box);
     this.tell();
+  }
+
+  /** Words lie over the left side, so the middle of the map moves to the right. */
+  private makeRoom() {
+    const { clientWidth: w, clientHeight: h } = this.box;
+    this.map.setPadding(w > 900 && w > h ? { left: w * .22, right: w * .06, top: 40, bottom: 60 } : { left: 0, right: 0, top: 0, bottom: h * .35 });
+  }
+
+  /** The town rises while the camera comes down to it. */
+  open() {
+    this.map.jumpTo({ ...START, zoom: 15.1, bearing: -4 });
+    this.slide(START, 3200);
   }
 
   destroy() {
@@ -219,7 +235,7 @@ export class CityEngine {
     }
     const old = this.groups;
     this.groups = sets.map(reports => {
-      const key = reports.map(r => `${r.id}${r.open}${r.late}${r.label}${r.lat}${r.lng}`).join();
+      const key = reports.map(r => `${r.id}${r.open}${r.late}${r.label}${r.lat}${r.lng}${r.photo ? 'p' : ''}`).join();
       const same = old.find(g => g.key === key);
       if (same) return { ...same, reports };
       const el = mark(reports), at = middle(reports);
@@ -264,6 +280,12 @@ export class CityEngine {
   /** To a report at street level. Resolves true if we got there. */
   visit(r: CityReport) {
     return this.fly({ center: [r.lng, r.lat], zoom: Math.max(STREET, this.map.getZoom()), bearing: this.map.getBearing() });
+  }
+
+  /** Of these, the one closest to the middle of the map. */
+  closest<R extends CityReport>(reports: R[]): R | undefined {
+    const at = this.map.getCenter().toArray() as Point;
+    return reports.reduce<R | undefined>((a, b) => (a && metres([a.lng, a.lat], at) <= metres([b.lng, b.lat], at) ? a : b), undefined);
   }
 
   /**

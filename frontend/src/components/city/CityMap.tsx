@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import './city.css';
-import { getDefaultMap, setDefaultMap } from '../../lib/preferences';
+import { getDefaultMap, getMotion, setDefaultMap } from '../../lib/preferences';
 import { CITY, CityEngine, TOWN, loadCity, type CityReport } from './engine';
 import { t } from '../../lib/i18n';
-import { iconFor, kindName } from './kinds';
+import { satelliteAttribution } from '../../lib/mapTiles';
+import { CREDITS } from './style';
 
-export interface CityMapItem extends Omit<CityReport, 'icon'> {
+export interface CityMapItem extends CityReport {
   category: string;
   status: string;
   popup: ReactNode;
@@ -16,23 +16,28 @@ interface Props {
   items: CityMapItem[];
   heat: boolean;
   moving: boolean;
+  /** The line under the title. */
+  lead: ReactNode;
+  /** Choices for the bottom line, before the map's own. */
+  filters: ReactNode;
+  /** Switches that belong next to "Satellite". */
+  switches: ReactNode;
   /** This computer cannot draw the map. */
   onFail: () => void;
 }
 
-/** The city map in 3D, with every report on it. */
-export default function CityMap({ items, heat, moving, onFail }: Props) {
-  const frame = useRef<HTMLDivElement>(null);
+/** The city in 3D over the whole window, with a card on a stem for every report. */
+export default function CityMap({ items, heat, moving, lead, filters, switches, onFail }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<CityEngine | null>(null);
   const [drawn, setDrawn] = useState(false);
   const [round, setRound] = useState(0);
-  const [place, setPlace] = useState({ title: 'Navi Mumbai', note: 'Zoom in to see the streets' });
+  const [place, setPlace] = useState({ title: 'Kharghar', note: '' });
   const [chosen, setChosen] = useState<string[]>([]);
   const [photo, setPhoto] = useState(() => getDefaultMap() === 'satellite');
   const [photoTrouble, setPhotoTrouble] = useState(false);
   const [full, setFull] = useState(false);
-  const turnTaken = useRef<Record<string, number>>({});
+  const seen = useRef(new Set<string>());
   const fail = useRef(onFail);
   fail.current = onFail;
 
@@ -47,7 +52,10 @@ export default function CityMap({ items, heat, moving, onFail }: Props) {
         onPhotoTrouble: setPhotoTrouble,
         onLost: () => setRound(r => r + 1),
       });
-      made.map.once('load', () => setDrawn(true));
+      made.map.once('load', () => {
+        if (getMotion()) made?.open();
+        setDrawn(true);
+      });
       setEngine(made);
     }).catch(e => {
       console.error(e);
@@ -64,71 +72,72 @@ export default function CityMap({ items, heat, moving, onFail }: Props) {
   useEffect(() => { engine?.setMoving(moving); }, [engine, moving]);
   useEffect(() => { engine?.setHeat(heat); }, [engine, heat]);
   useEffect(() => { engine?.setPhoto(photo); }, [engine, photo]);
-  useEffect(() => { engine?.setReports(items.map(i => ({ ...i, icon: iconFor(i.category) }))); }, [engine, items]);
+  useEffect(() => { engine?.setReports(items); }, [engine, items]);
   useEffect(() => { engine?.setChosen(chosen); }, [engine, chosen]);
 
   useEffect(() => {
-    const change = () => setFull(document.fullscreenElement === frame.current && !!frame.current);
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setChosen([]); };
-    document.addEventListener('fullscreenchange', change);
+    const change = () => setFull(!!document.fullscreenElement);
     document.addEventListener('keydown', key);
+    document.addEventListener('fullscreenchange', change);
     return () => {
-      document.removeEventListener('fullscreenchange', change);
       document.removeEventListener('keydown', key);
+      document.removeEventListener('fullscreenchange', change);
     };
   }, []);
 
-  /** Each press goes to the next report of that type. */
-  const next = useCallback(async (category: string) => {
-    const all = items.filter(i => i.category === category), n = turnTaken.current[category] ?? 0;
-    turnTaken.current[category] = n + 1;
-    const item = all[n % all.length];
+  /** Each press goes to the closest one not seen yet. */
+  const next = useCallback(async () => {
+    if (!items.some(i => !seen.current.has(i.id))) seen.current.clear();
+    const item = engine!.closest(items.filter(i => !seen.current.has(i.id)));
+    if (!item) return;
+    seen.current.add(item.id);
     setChosen([]);
-    if (await engine!.visit({ ...item, icon: '' })) setChosen([item.id]);
+    if (await engine!.visit(item)) setChosen([item.id]);
   }, [engine, items]);
 
-  const kinds = Object.entries(items.reduce<Record<string, number>>((n, i) => ({ ...n, [i.category]: (n[i.category] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]);
   const open = items.filter(i => chosen.includes(i.id));
   const go = (to: typeof CITY) => { setChosen([]); engine?.fly(to); };
+  const wide = place.title === 'Navi Mumbai';
 
   return (
-    <div ref={frame} className="city">
+    <>
       <div ref={box} className={`city-map ${drawn ? 'on' : ''}`} />
-      {!drawn && <p role="status" className="city-wait">{t(t('Drawing the city'))}</p>}
-      {drawn && engine && (
-        <>
-          <div className="city-box city-where"><strong>{place.title}</strong><span>{t(place.note)}</span></div>
-          {kinds.length > 0 && (
-            <div role="group" aria-label={t(t('Go to the next report of a type'))} className="city-box city-kinds">
-              {kinds.map(([category, count]) => (
-                <button key={category} type="button" title={t(t('Go to the next one'))} onClick={() => next(category)}>
-                  <img src={iconFor(category)} alt="" /><span>{kindName(category)}</span><b>{count}</b>
-                </button>
-              ))}
-            </div>
-          )}
-          {open.length > 0 && (
-            <section className="city-box city-card" aria-live="polite" aria-label={t(t('Chosen report'))}>
-              <button type="button" aria-label={t(t('Close'))} onClick={() => setChosen([])}>×</button>
-              <ul className="space-y-4">{open.map(i => <li key={i.id}>{i.popup}</li>)}</ul>
-            </section>
-          )}
-          <div className="city-box city-go">
-            <button type="button" className="main" onClick={() => go(TOWN)}>{t(t('Fly into Kharghar'))}</button>
-            <button type="button" onClick={() => go(CITY)}>{t(t('Whole city'))}</button>
-            <button type="button" aria-pressed={photo} onClick={() => { setDefaultMap(photo ? 'street' : 'satellite'); setPhotoTrouble(false); setPhoto(!photo); }}>{t(t('Satellite'))}</button>
-          </div>
-          {photo && photoTrouble && <p role="status" className="city-box city-trouble">{t(t('The satellite picture could not load. The marks are still in the right place.'))}</p>}
-          <div className="city-box city-tools">
-            <button type="button" aria-label={full ? t('Leave full screen') : t('Full screen')} title={full ? t('Leave full screen') : t('Full screen')} onClick={() => (full ? document.exitFullscreen() : frame.current?.requestFullscreen?.())}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
-            </button>
-            <button type="button" aria-label={t(t('Zoom in'))} onClick={() => engine.zoomBy(.8)}>+</button>
-            <button type="button" aria-label={t(t('Zoom out'))} onClick={() => engine.zoomBy(-.8)}>&minus;</button>
-            <button type="button" aria-label={t(t('Turn the view'))} title={t(t('Turn the view'))} onClick={() => engine.turn()}>&#8635;</button>
-          </div>
-        </>
+      <div aria-hidden="true" className="city-shade" />
+      <div className="city-say">
+        <h1>{t('{place}, right now', { place: place.title })}</h1>
+        <p>{lead}</p>
+        <div className="city-acts">
+          <button type="button" className="city-main" disabled={!drawn || items.length === 0} onClick={next}>{t('Next problem')}</button>
+          <button type="button" disabled={!drawn} onClick={() => go(wide ? TOWN : CITY)}>{wide ? t('Fly into Kharghar') : t('Whole city')}</button>
+        </div>
+        <p role="status" className="city-note">{drawn ? place.note && t(place.note) : t('Drawing the city')}</p>
+      </div>
+
+      {open.length > 0 && (
+        <section className="city-card" aria-live="polite" aria-label={t('Chosen report')}>
+          <button type="button" aria-label={t('Close')} onClick={() => setChosen([])}>×</button>
+          <ul className="space-y-6">{open.map(i => <li key={i.id}>{i.popup}</li>)}</ul>
+        </section>
       )}
-    </div>
+
+      {photo && photoTrouble && <p role="status" className="city-trouble">{t('The satellite picture could not load. The marks are still in the right place.')}</p>}
+      <div className="city-tools">
+        <button type="button" aria-label={full ? t('Leave full screen') : t('Full screen')} title={full ? t('Leave full screen') : t('Full screen')} onClick={() => (full ? document.exitFullscreen() : box.current?.closest('.city')?.requestFullscreen?.())}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
+        </button>
+        <button type="button" aria-label={t('Zoom in')} disabled={!drawn} onClick={() => engine?.zoomBy(.8)}>+</button>
+        <button type="button" aria-label={t('Zoom out')} disabled={!drawn} onClick={() => engine?.zoomBy(-.8)}>&minus;</button>
+        <button type="button" aria-label={t('Turn the view')} title={t('Turn the view')} disabled={!drawn} onClick={() => engine?.turn()}>&#8635;</button>
+      </div>
+      <div className="city-foot">
+        {filters}
+        <span className="city-end">
+          {switches}
+          <button type="button" aria-pressed={photo} onClick={() => { setDefaultMap(photo ? 'street' : 'satellite'); setPhotoTrouble(false); setPhoto(!photo); }}>{t('Satellite')}</button>
+        </span>
+      </div>
+      <p className="city-credits">{CREDITS}{photo && <>, <span dangerouslySetInnerHTML={{ __html: satelliteAttribution }} /></>}</p>
+    </>
   );
 }

@@ -98,12 +98,12 @@ const Account: React.FC = () => {
   );
 };
 
-/** One line of words over the page: on the green desk in light ink, on white pages in dark. */
-const TopBar: React.FC<{ onDesk: boolean }> = ({ onDesk }) => {
+/** One line of words over the page: on green in light ink, on white pages in dark. */
+const TopBar: React.FC<{ onDark: boolean }> = ({ onDark }) => {
   const { pathname } = useLocation();
   const unread = useUnread();
   return (
-    <header className={`z-30 flex flex-wrap items-center gap-x-[clamp(14px,2.1vw,34px)] px-[clamp(20px,3.5vw,56px)] py-[clamp(10px,1.4vw,22px)] text-lg font-normal ${onDesk ? 'on-forest absolute inset-x-0 top-0 text-paper' : 'relative'}`}>
+    <header className={`z-30 flex flex-wrap items-center gap-x-[clamp(14px,2.1vw,34px)] px-[clamp(20px,3.5vw,56px)] py-[clamp(10px,1.4vw,22px)] text-lg font-normal ${onDark ? 'on-forest absolute inset-x-0 top-0 text-paper' : 'relative'}`}>
       <Link to="/citizen" aria-label={t('UrbanPulse, home')} className="mr-auto py-2 text-[1.45rem] font-semibold leading-none [font-stretch:112%]">
         UrbanPulse<span aria-hidden="true" className="ml-1 inline-block h-[0.35em] w-[0.35em] rounded-full bg-pink" />
       </Link>
@@ -131,14 +131,16 @@ const TopBar: React.FC<{ onDesk: boolean }> = ({ onDesk }) => {
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { role } = useAuth();
   const language = useLanguage();
-  const onDesk = placeOf(useLocation().pathname) !== null;
+  const { pathname } = useLocation();
+  // The desk and the city map run up to the top of the window, behind the menu.
+  const onDark = placeOf(pathname) !== null || pathname === '/public-map';
   if (!language) return <div className="app min-h-screen" />;
   activateLanguage(language);
   return (
     // A new language draws every page again with its own words.
     <div key={language} className="app relative min-h-screen">
       <a href="#main-content" className="btn btn-main sr-only z-[60] focus:not-sr-only focus:!fixed focus:left-4 focus:top-4">{t('Skip to content')}</a>
-      <TopBar onDesk={onDesk} />
+      <TopBar onDark={onDark} />
       <CommandPalette items={[...RESIDENT, ...accountLinks(role)].map(i => ({ ...i, label: t(i.label) }))} />
       <main id="main-content">{children}</main>
     </div>
