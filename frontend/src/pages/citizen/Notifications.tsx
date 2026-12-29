@@ -103,7 +103,7 @@ export const Notifications: React.FC = () => {
     save('/api/notifications/mark-all-read', 'POST');
   };
 
-  if (loading) return <Spinner label={t('Loading updates')} />;
+  if (loading) return <Spinner narrow label={t('Loading updates')} shape={['tabs', 'updates']} />;
   if (error && notifications.length === 0) {
     return <LoadError title={t('Your updates did not load')} message={t('Check your connection and try again.')} onRetry={() => { setLoading(true); load(); }} />;
   }

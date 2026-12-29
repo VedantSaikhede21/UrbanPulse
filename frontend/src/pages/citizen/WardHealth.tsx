@@ -37,7 +37,7 @@ export const WardHealth: React.FC = () => {
   if (error && !pulse) {
     return <LoadError title={t('The area scores did not load')} message={t('Check your connection and try again.')} onRetry={() => { setError(false); loadData(); }} />;
   }
-  if (!pulse) return <Spinner label={t('Loading area scores')} />;
+  if (!pulse) return <Spinner label={t('Loading area scores')} shape={['notice', 'area']} />;
 
   const cityScore = avgUhs(wards);
   const scored = [...wards].sort((a, b) => (b.uhs_score ?? -1) - (a.uhs_score ?? -1));

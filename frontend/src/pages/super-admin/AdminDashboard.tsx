@@ -25,7 +25,7 @@ export const AdminDashboard: React.FC = () => {
     return { tickets, officers };
   }, 60_000);
 
-  if (loading) return <Spinner label="Loading the overview" />;
+  if (loading) return <Spinner label="Loading the overview" shape={['figures5', 'heading', 'field', 'table']} />;
   if (!data) return <LoadError title="The overview did not load" message={error!} onRetry={reload} />;
 
   const { tickets, officers } = data;

@@ -57,7 +57,7 @@ export const AgentMonitoring: React.FC = () => {
   }, 30_000);
   useEffect(() => { reload(); }, [windowChoice, reload]);
 
-  if (loading) return <Spinner label="Loading the agents" />;
+  if (loading) return <Spinner label="Loading the agents" shape={['heading', 'list']} />;
   if (!data) return <LoadError title="The agents did not load" message={error!} onRetry={reload} />;
 
   const { pulse, metrics, mode } = data;

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SearchBox } from '../../components/ui/SearchBox';
-import { SkeletonRows } from '../../components/ui/Skeleton';
+import { Waiting } from '../../components/ui/Waiting';
 import { Table, type Column } from '../../components/ui/Table';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/ui/Tabs';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -37,7 +37,7 @@ const Residents: React.FC = () => {
   const [search, setSearch] = useState('');
   const { data, error, loading, reload } = useLoad(async get => residentsFrom(await get<StaffTicket[]>('/api/tickets')), 60_000);
 
-  if (loading) return <SkeletonRows />;
+  if (loading) return <Waiting shape={['field', 'table']} />;
   if (!data) return <LoadError title="The residents did not load" message={error!} onRetry={reload} />;
 
   const needle = search.trim().toLowerCase().replace(/^#/, '');

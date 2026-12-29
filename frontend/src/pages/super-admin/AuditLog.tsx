@@ -64,7 +64,7 @@ export const AuditLog: React.FC = () => {
     return { entries, names: new Map(officers.map(o => [o.id, o.name])) };
   }, 60_000);
 
-  if (loading) return <Spinner label="Loading the audit log" />;
+  if (loading) return <Spinner label="Loading the audit log" shape={['field', 'table']} />;
   if (!data) return <LoadError title="The audit log did not load" message={error!} onRetry={reload} />;
 
   const { entries, names } = data;
