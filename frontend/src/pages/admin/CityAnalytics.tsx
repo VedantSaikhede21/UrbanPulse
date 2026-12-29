@@ -19,7 +19,7 @@ export const CityAnalytics: React.FC = () => {
     return { tickets, pulse, wards };
   }, 60_000);
 
-  if (loading) return <Spinner label="Loading the city overview" />;
+  if (loading) return <Spinner label="Loading the city overview" shape={['figures5', 'bars2']} />;
   if (!data) return <LoadError title="The city overview did not load" message={error!} onRetry={reload} />;
 
   const { tickets, pulse, wards } = data;

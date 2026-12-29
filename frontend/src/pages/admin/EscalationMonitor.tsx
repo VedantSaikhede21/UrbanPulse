@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { SkeletonRows } from '../../components/ui/Skeleton';
+import { Waiting } from '../../components/ui/Waiting';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Tab, TabList, TabPanel, Tabs } from '../../components/ui/Tabs';
@@ -55,7 +55,7 @@ const LateReports: React.FC = () => {
     return { me, tickets, officers, routing, now: Date.now() };
   }, 30_000);
 
-  if (loading) return <SkeletonRows rows={6} className="h-20" />;
+  if (loading) return <Waiting shape={['tabs', 'list']} />;
   if (!data) return <LoadError title="The deadlines did not load" message={error!} onRetry={reload} />;
 
   const { me, tickets, officers, routing, now } = data;

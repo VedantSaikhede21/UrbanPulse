@@ -145,7 +145,7 @@ export const OfficerQueue: React.FC = () => {
     if (results.length) resultsRef.current?.scrollIntoView({ block: 'center' });
   }, [results]);
 
-  if (loading) return <Spinner label="Loading your queue" />;
+  if (loading) return <Spinner label="Loading your queue" shape={['job']} />;
   if (!data) return <LoadError title="Your queue did not load" message={error!} onRetry={reload} />;
 
   const late = todo.filter(t => isOverdue(t)).length;

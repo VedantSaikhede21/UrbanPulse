@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ConfirmModal } from '../../components/ui/ConfirmModal';
 import { SearchBox } from '../../components/ui/SearchBox';
-import { SkeletonRows } from '../../components/ui/Skeleton';
+import { Waiting } from '../../components/ui/Waiting';
 import { Table, type Column } from '../../components/ui/Table';
 import { useToast } from '../../components/ui/Toast';
 import {
@@ -56,7 +56,7 @@ export const StaffDirectory: React.FC = () => {
     return { me, officers: ownOfficers(officers, me), tickets, routing, requests };
   }, 60_000);
 
-  if (loading) return <SkeletonRows rows={8} className="h-14" />;
+  if (loading) return <Waiting shape={['field', 'table']} />;
   if (!data) return <LoadError title="The team did not load" message={error!} onRetry={reload} />;
 
   const { me, officers, tickets, routing, requests } = data;

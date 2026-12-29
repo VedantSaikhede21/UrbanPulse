@@ -1,8 +1,8 @@
 import { Map as GlMap, Marker, MercatorCoordinate, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { t } from '../../lib/i18n';
-import { AREAS, DATA, EDGES, HILLS, cityStyle } from './style';
-import { townLayer, type TownData, type TownLayer } from './town';
+import { AREAS, DATA, EDGES, HILLS, cityStyle, ink } from './style';
+import { townLayer, type Spot, type TownData, type TownLayer } from './town';
 
 export interface CityReport {
   id: string;
@@ -19,6 +19,8 @@ export interface CityReport {
   /** Read out for the mark. */
   label: string;
 }
+/** What the map knows of one building. Every height is an estimate. */
+export interface Building { name?: string; kind: number; height: number; lat: number; lng: number; at: Spot }
 type Point = [number, number];
 interface Place { center: Point; zoom: number; bearing?: number }
 interface Group { key: string; reports: CityReport[]; at: Point; marker: Marker; el: HTMLButtonElement }
@@ -27,7 +29,7 @@ type Data = [GeoJSON.FeatureCollection, TownData, Parameters<typeof townLayer>[1
 export const CITY: Place = { center: [73.052, 19.075], zoom: 10.9, bearing: 0 };
 export const TOWN: Place = { center: [73.0662, 19.0372], zoom: 16.9, bearing: -24 };
 /** What the page opens with: the town standing up, seen from the side. */
-const START: Place = { center: [73.0668, 19.0405], zoom: 16.35, bearing: -24 };
+const START: Place = { center: [73.0668, 19.0405], zoom: 17.15, bearing: -24 };
 const STREET = 16.9;
 /** Same as the layer's: from here on the buildings stand. */
 const POP = 16.1;
@@ -88,6 +90,8 @@ function mark(reports: CityReport[]): HTMLButtonElement {
 interface Events {
   /** Someone chose a mark (or nothing, when they chose the map). */
   onChoose: (ids: string[]) => void;
+  /** Someone chose a building, or the chosen one lay down again. */
+  onBuilding: (building: Building | null) => void;
   /** Where the middle of the map is, in words. */
   onPlace: (title: string, note: string) => void;
   onPhotoTrouble: (failed: boolean) => void;
@@ -110,18 +114,22 @@ export class CityEngine {
   /** Looking straight down, during a drop from the sky. */
   private above = false;
   private moving = true;
+  private pinned: { el: HTMLElement; at: Spot } | null = null;
+  private ground: GeoJSON.FeatureCollection;
   private onScreen: IntersectionObserver;
   private quit = new AbortController();
 
-  constructor(private box: HTMLElement, [ground, town, drives]: Data, private events: Events) {
+  constructor(private box: HTMLElement, [ground, town, drives]: Data, private events: Events, private dark: boolean) {
+    this.ground = ground;
     this.map = new GlMap({
-      container: box, style: cityStyle(ground, fontsOf(box)), ...START, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
+      container: box, style: cityStyle(ground, fontsOf(box), dark), ...START, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
       maxBounds: EDGES, attributionControl: false, // the page shows the credits
       canvasContextAttributes: { antialias: true },
       pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
       transformCameraUpdate: ({ zoom }) => ({ pitch: this.above ? 0 : lean(zoom) }),
     });
     this.town = townLayer(town, drives, MercatorCoordinate, HILLS);
+    this.town.dark = dark;
     const { map } = this;
     map.on('load', () => {
       map.addLayer(this.town, 'heat');
@@ -129,7 +137,8 @@ export class CityEngine {
     });
     map.on('zoom', () => this.sort());
     map.on('move', () => this.tell());
-    map.on('click', () => events.onChoose([]));
+    map.on('click', e => { events.onChoose([]); events.onBuilding(this.buildingAt(e.point.x, e.point.y, town)); });
+    map.on('render', () => this.pin());
     map.on('error', e => { if ((e as { sourceId?: string }).sourceId === 'photo') events.onPhotoTrouble(true); else console.error(e.error); });
     map.on('data', e => { if ((e as { sourceId?: string; tile?: unknown }).sourceId === 'photo' && (e as { tile?: unknown }).tile) events.onPhotoTrouble(false); });
     map.on('webglcontextrestored', events.onLost);
@@ -139,6 +148,32 @@ export class CityEngine {
     this.onScreen = new IntersectionObserver(([seen]) => { this.town.asleep = !seen.isIntersecting; map.triggerRepaint(); });
     this.onScreen.observe(box);
     this.tell();
+  }
+
+  private buildingAt(x: number, y: number, { origin, buildings }: TownData): Building | null {
+    const { clientWidth: w, clientHeight: h } = this.box, hit = this.map.getZoom() < POP ? null : this.town.pick(x / w * 2 - 1, 1 - y / h * 2);
+    if (!hit) return null;
+    const [height, , kind, , name] = buildings[hit.id];
+    return { name, kind, height, at: hit.at, lng: origin[0] + hit.at[0] / (111320 * Math.cos(origin[1] * Math.PI / 180)), lat: origin[1] + hit.at[1] / 110650 };
+  }
+
+  /** Keeps a card at a spot on a building while the map moves. */
+  hold(el: HTMLElement | null, at?: Spot) {
+    this.pinned = el && at ? { el, at } : null;
+    this.pin();
+  }
+
+  private pin() {
+    if (!this.pinned) return;
+    if (this.map.getZoom() < POP) { this.events.onBuilding(null); return; }
+    const { el, at } = this.pinned, on = this.town.place(at), { clientWidth: w, clientHeight: h } = this.box;
+    el.style.visibility = on ? '' : 'hidden';
+    if (!on) return;
+    const x = (on[0] + 1) / 2 * w, y = (1 - on[1]) / 2 * h, half = el.clientWidth / 2;
+    el.style.transform = `translate(${x}px, ${y}px)`;
+    // Stays clear of the window's edges and the buttons on the right.
+    el.style.setProperty('--aside', `${Math.max(half + 16, Math.min(w - half - 130, x)) - x}px`);
+    el.classList.toggle('under', y < 300);
   }
 
   /** Words lie over the left side, so the middle of the map moves to the right. */
@@ -200,6 +235,18 @@ export class CityEngine {
   setPhoto(on: boolean) {
     this.town.flat = !on;
     this.ready(() => this.map.setLayoutProperty('photo', 'visibility', on ? 'visible' : 'none'));
+  }
+
+  /** Day or evening. Only colors change, so the map stays where it is. */
+  setDark(on: boolean) {
+    if (on === this.dark) return;
+    this.dark = this.town.dark = on;
+    this.ready(() => {
+      for (const { id, paint } of cityStyle(this.ground, fontsOf(this.box), on).layers) {
+        for (const [name, color] of Object.entries(paint ?? {})) if (name.endsWith('-color')) this.map.setPaintProperty(id, name as never, color as never);
+      }
+      for (const [name, color] of Object.entries(ink(on))) this.map.setPaintProperty('building-names', name as never, color as never);
+    });
   }
 
   setHeat(on: boolean) {
@@ -269,6 +316,7 @@ export class CityEngine {
   }
 
   zoomBy(step: number) { this.slide({ zoom: this.map.getZoom() + step }, 500); }
+  north() { this.slide({ bearing: 0 }); }
   turn() { this.slide({ bearing: this.map.getBearing() + 45 }); }
 
   stop() {
@@ -362,7 +410,7 @@ export class CityEngine {
     this.map.addLayer({
       id: 'building-names', type: 'symbol', source: 'named', minzoom: 15.9,
       layout: { 'text-field': ['get', 'n'], 'text-font': [fontsOf(this.box).text], 'text-size': 14, 'text-max-width': 7, 'symbol-sort-key': ['-', ['get', 'h']] },
-      paint: { 'text-color': '#08231A', 'text-halo-color': 'rgba(243,246,239,.92)', 'text-halo-width': 1.8 },
+      paint: { ...ink(this.dark), 'text-halo-width': 1.8 },
     });
   }
 }

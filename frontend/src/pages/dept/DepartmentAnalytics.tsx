@@ -20,7 +20,7 @@ export const DepartmentAnalytics: React.FC = () => {
     return { tickets, wards };
   }, 60_000);
 
-  if (loading) return <Spinner label="Loading performance" />;
+  if (loading) return <Spinner label="Loading performance" shape={['figures4', 'bars3']} />;
   if (!data) return <LoadError title="Performance did not load" message={error!} onRetry={reload} />;
 
   const { tickets, wards } = data;

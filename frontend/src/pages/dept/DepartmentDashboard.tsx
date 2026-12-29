@@ -32,7 +32,7 @@ export const DepartmentDashboard: React.FC = () => {
     return { me, tickets, officers: ownOfficers(officers, me), routing };
   }, 30_000);
 
-  if (loading) return <Spinner label="Loading the department" />;
+  if (loading) return <Spinner label="Loading the department" shape={['figures5', 'heading', 'field', 'table']} />;
   if (!data) return <LoadError title="The department did not load" message={error!} onRetry={reload} />;
 
   const { me, tickets, officers, routing } = data;

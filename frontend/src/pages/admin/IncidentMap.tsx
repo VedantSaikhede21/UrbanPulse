@@ -72,7 +72,7 @@ export const IncidentMap: React.FC = () => {
     [shown],
   );
 
-  if (loading) return <Spinner label="Loading the live map" />;
+  if (loading) return <Spinner label="Loading the live map" shape={['tabs', 'map']} />;
   if (!data) return <LoadError title="The live map did not load" message={error!} onRetry={reload} />;
 
   const open = tickets.filter(t => !isDone(t)).length;

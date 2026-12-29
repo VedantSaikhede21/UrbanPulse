@@ -40,6 +40,24 @@
 .city-tools button:hover { background: rgb(157 183 154 / 0.4); }
 .city-trouble { position: absolute; z-index: 2; left: 50%; top: 96px; max-width: calc(100% - 40px); padding: 0.6em 1em 0.45em; border-radius: 6px; background: #f3f6ef; color: #08231a; translate: -50%; }
 
+/* The compass sits on top of the buttons, the scale above the bottom line. */
+.city-tools .city-compass { height: 62px; border-bottom: 1px solid rgb(157 183 154 / 0.6); }
+.city-tools .city-compass svg { width: 34px; height: 50px; fill: #08231a; stroke: none; }
+.city-scale { position: absolute; z-index: 2; right: var(--edge); bottom: calc(clamp(26px, 3.6vh, 42px) + 3.6em); padding: 0 0.4em 2px; border: 2px solid; border-top: 0; font-size: 14px; line-height: 1.5; text-align: center; pointer-events: none; }
+
+/* What is known of a building, on a stem that ends where it was chosen. */
+.city-building { position: absolute; z-index: 2; left: 0; top: 0; width: 290px; color: #08231a; pointer-events: none; }
+.city-building::before { content: ''; position: absolute; left: -1.5px; bottom: 0; width: 3px; height: 74px; background: #f3f6ef; }
+.city-building::after { content: ''; position: absolute; left: -8px; bottom: -8px; width: 16px; height: 16px; border: 3px solid #f3f6ef; border-radius: 50%; background: #f2709c; }
+.city-building.under::before { bottom: auto; top: 0; }
+.city-building.under::after { bottom: auto; top: -8px; }
+.city-building > div { position: absolute; left: calc(-145px + var(--aside, 0px)); bottom: 72px; width: 100%; padding: 18px 20px 15px; border-radius: 6px; background: #f3f6ef; box-shadow: 0 14px 34px -14px rgb(8 35 26 / 0.8); font-size: 16px; line-height: 1.5; pointer-events: auto; }
+.city-building.under > div { bottom: auto; top: 72px; }
+.city-building h2 { margin: 0 34px 4px 0; font: 600 21px/1.2 'Anek Latin', 'Anek Devanagari', sans-serif; }
+.city-building em { margin-left: 0.4em; padding: 0.2em 0.6em 0.05em; border-radius: 99px; background: #dce5d5; font-size: 14px; font-style: normal; }
+.city-building a { display: inline-block; margin-top: 8px; color: #0b5a3c; font-weight: 600; text-decoration: underline; text-underline-offset: 0.25em; }
+.city-building button { position: absolute; right: 2px; top: 4px; width: 44px; height: 44px; font-size: 22px; }
+
 /* The chosen report: the written side of a postcard. */
 .city-card { position: absolute; z-index: 3; right: calc(var(--edge) + 66px); top: 50%; width: min(400px, 80vw); max-height: 62vh; overflow-y: auto; padding: 26px 30px 24px; background: #f6f3ea; color: #08231a; box-shadow: 0 34px 60px -22px rgb(8 35 26 / 0.85); translate: 0 -50%; }
 .city-card > button { position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; font-size: 24px; }

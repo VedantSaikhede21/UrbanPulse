@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { t } from '../../lib/i18n';
 import { useModalFocus } from './ConfirmModal';
+import { Outline, type Shape } from './Waiting';
 
 export const fieldClass = 'field';
 export const primaryButton = 'btn btn-main';
@@ -135,14 +136,12 @@ export const RefreshError: React.FC<{ error: string | null; onRetry: () => void 
     </Notice>
   );
 
-/** The outline of a page while its data is on the way. */
-export const Spinner: React.FC<{ label?: string }> = ({ label = 'Loading' }) => (
-  <div className="mx-auto w-full max-w-[1360px] px-5 pt-8 md:px-10 md:pt-12" role="status" aria-label={label}>
+/** The outline of a page while its data is on the way: the title, then the page's own shape. */
+export const Spinner: React.FC<{ label?: string; shape?: Shape[]; narrow?: boolean }> = ({ label = 'Loading', shape = [], narrow }) => (
+  <div className={`mx-auto w-full px-5 pt-8 md:px-10 md:pt-12 ${narrow ? 'max-w-[900px]' : 'max-w-[1360px]'}`} role="status" aria-label={label}>
     <div className="skeleton h-12 w-[min(520px,80%)]" />
-    <div className="skeleton mt-4 h-5 w-[min(380px,60%)]" />
-    <div className="mt-12 space-y-4">
-      {[0, 1, 2, 3, 4].map(i => <div key={i} className="skeleton h-14 w-full" />)}
-    </div>
+    <div className="skeleton mb-10 mt-4 h-5 w-[min(380px,60%)]" />
+    <div className="space-y-10"><Outline shape={shape} /></div>
   </div>
 );
 
