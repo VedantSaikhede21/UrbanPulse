@@ -97,7 +97,7 @@ export const CityNow: React.FC = () => {
         {PINS.map(({ ward, left, top }) => (
           <button
             key={ward} type="button" className="hm-pin" style={{ left: `${left}%`, top: `${top}%` }}
-            aria-label={ward} aria-pressed={ward === chosen} onClick={() => setChosen(ward)}
+            aria-label={`${ward}, ${openIn(ward)?.open ?? '–'} open`} aria-pressed={ward === chosen} onClick={() => setChosen(ward)}
           >
             <i>{openIn(ward)?.open ?? '–'}</i>
           </button>
