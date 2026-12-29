@@ -177,9 +177,9 @@ export const PublicMap: React.FC = () => {
   ];
   const lead = !updatedAt ? t('Loading the live map')
     : tickets.length === 0 ? t('No reports yet. If something is broken, report it and it will appear here.')
-    : !summary ? t('Every card stands where the problem is.')
-    : summary.open === 1 ? t('1 problem is open in {city}. Every card stands where the problem is.', { city: CITY_NAME })
-    : t('{n} problems are open in {city}. Every card stands where the problem is.', { n: summary.open, city: CITY_NAME });
+    : !summary ? t('Every mark stands where the problem is.')
+    : summary.open === 1 ? t('1 problem is open in {city}. Every mark stands where the problem is.', { city: CITY_NAME })
+    : t('{n} problems are open in {city}. Every mark stands where the problem is.', { n: summary.open, city: CITY_NAME });
   const filters = (
     <>
       <div role="group" aria-label={t('Show')} className="flex gap-[1.3em]">

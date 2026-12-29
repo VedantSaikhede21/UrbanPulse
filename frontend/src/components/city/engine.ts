@@ -1,6 +1,7 @@
 import { Map as GlMap, Marker, MercatorCoordinate, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { t } from '../../lib/i18n';
+import { drawingOf } from './kinds';
 import { AREAS, DATA, EDGES, HILLS, cityStyle, ink } from './style';
 import { townLayer, type Spot, type TownData, type TownLayer } from './town';
 
@@ -12,7 +13,9 @@ export interface CityReport {
   weight: number;
   open: boolean;
   late: boolean;
-  /** The word on its card. */
+  /** The type of problem, which picks the drawing on its mark. */
+  category: string;
+  /** The word that shows when the mouse is on the mark. */
   name: string;
   /** The resident's own photo, for their own reports. */
   photo?: string | null;
@@ -62,28 +65,31 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Seen straight from above when far away, leaning over as the buildings rise. */
 const lean = (zoom: number) => 55 * smooth(clamp((zoom - 15) / 1.9)) + 7 * clamp((zoom - 16.9) / 1.4);
-/** The camera moves in jumps, as in a game: hold, leap, hold. */
-const leaps = (t: number, n: number) => {
-  const k = Math.min(n - 1, Math.floor(t * n)), f = t * n - k;
-  return (k + (Math.tanh((f - .5) * 9) / Math.tanh(4.5) + 1) / 2) / n;
-};
+/** The three jumps from the whole city down to the street, and the stops of + and -. */
+const STOPS = [CITY.zoom, 13.1, 15, STREET];
 const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] - b[1]) * 110650);
+const middlePoint = (a: Point, b: Point): Point => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+/** Where the buildings are. */
+const inTown = (lng: number, lat: number) => lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
 const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
 
-/** A small card on a stem: the photo or the type of one report, or how many there are. */
+/** A round mark on a stem: the photo or the type of one report, or how many there are. */
 function mark(reports: CityReport[]): HTMLButtonElement {
-  const el = document.createElement('button'), card = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
+  const el = document.createElement('button'), disc = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
   el.type = 'button';
   el.className = `city-mark${one ? '' : ' many'}${reports.some(r => r.late) ? ' late' : reports.some(r => r.open) ? '' : ' fixed'}`;
   el.setAttribute('aria-label', one ? one.label : t('{n} reports here', { n: reports.length }));
-  card.textContent = one ? one.name : String(reports.length);
+  if (one) {
+    disc.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${drawingOf(one.category)}"/></svg>`;
+    el.dataset.name = one.name;
+  } else disc.textContent = String(reports.length);
   if (one?.photo) {
     const picture = document.createElement('img');
     picture.alt = '';
-    picture.onload = () => { card.replaceChildren(picture); el.classList.add('photo'); };
+    picture.onload = () => { disc.replaceChildren(picture); el.classList.add('photo'); };
     picture.src = one.photo;
   }
-  el.append(card);
+  el.append(disc);
   return el;
 }
 
@@ -114,6 +120,8 @@ export class CityEngine {
   /** Looking straight down, during a drop from the sky. */
   private above = false;
   private moving = true;
+  /** Nothing lies over the map, so it uses the whole window. */
+  private bare = false;
   private pinned: { el: HTMLElement; at: Spot } | null = null;
   private ground: GeoJSON.FeatureCollection;
   private onScreen: IntersectionObserver;
@@ -138,6 +146,13 @@ export class CityEngine {
     map.on('zoom', () => this.sort());
     map.on('move', () => this.tell());
     map.on('click', e => { events.onChoose([]); events.onBuilding(this.buildingAt(e.point.x, e.point.y, town)); });
+    map.on('dblclick', e => {
+      if (!this.bare || map.getZoom() > 15) return; // close by, it zooms one step
+      const { lng, lat } = e.lngLat;
+      e.preventDefault();
+      // Elsewhere there are only roads, which say nothing from close by.
+      void this.fly(inTown(lng, lat) ? { ...TOWN, center: [lng, lat] } : { center: [lng, lat], zoom: Math.max(14.5, map.getZoom() + 1), bearing: 0 });
+    });
     map.on('render', () => this.pin());
     map.on('error', e => { if ((e as { sourceId?: string }).sourceId === 'photo') events.onPhotoTrouble(true); else console.error(e.error); });
     map.on('data', e => { if ((e as { sourceId?: string; tile?: unknown }).sourceId === 'photo' && (e as { tile?: unknown }).tile) events.onPhotoTrouble(false); });
@@ -179,7 +194,17 @@ export class CityEngine {
   /** Words lie over the left side, so the middle of the map moves to the right. */
   private makeRoom() {
     const { clientWidth: w, clientHeight: h } = this.box;
-    this.map.setPadding(w > 900 && w > h ? { left: w * .22, right: w * .06, top: 40, bottom: 60 } : { left: 0, right: 0, top: 0, bottom: h * .35 });
+    this.map.setPadding(this.bare ? { left: 0, right: 0, top: 0, bottom: 0 } : w > 900 && w > h ? { left: w * .22, right: w * .06, top: 40, bottom: 60 } : { left: 0, right: 0, top: 0, bottom: h * .35 });
+  }
+
+  /** The map alone in the window, starting with the whole city. */
+  setBare(on: boolean) {
+    if (on === this.bare) return;
+    this.bare = on;
+    this.stop();
+    this.map.resize();
+    this.makeRoom();
+    if (on) void this.fly(CITY);
   }
 
   /** The town rises while the camera comes down to it. */
@@ -201,6 +226,7 @@ export class CityEngine {
    */
   private listen() {
     const { box, map } = this, wheel = map.scrollZoom, signal = this.quit.signal;
+    wheel.setWheelZoomRate(1 / 150);
     box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) wheel.enable(); }, { signal });
     box.addEventListener('pointerdown', () => { this.stop(); wheel.enable(); }, { signal, capture: true });
     box.addEventListener('pointerleave', () => wheel.disable(), { signal });
@@ -275,17 +301,23 @@ export class CityEngine {
     if (next === this.level) return;
     const first = !this.groups.length;
     this.level = next;
-    const reach = (next >= 15.5 ? 30 : 62) / (512 * 2 ** next / 360), sets: CityReport[][] = [];
-    for (const r of this.reports) {
-      const near = sets.find(s => { const m = middle(s); return Math.hypot(m[0] - r.lng, (m[1] - r.lat) * 1.06) < reach; });
-      if (near) near.push(r); else sets.push([r]);
+    // Closer than this and two marks would touch. The ground looks shorter once the camera leans.
+    const reach = (next > 15.5 ? 84 : 64) / (512 * 2 ** next / 360), sets = this.reports.map(r => ({ reports: [r], at: [r.lng, r.lat] as Point }));
+    // A group moves as it grows, so look again until no two touch.
+    for (let i = 0; i < sets.length; i++) {
+      const j = sets.findIndex((s, k) => k !== i && Math.hypot(s.at[0] - sets[i].at[0], (s.at[1] - sets[i].at[1]) * 1.06) < reach);
+      if (j < 0) continue;
+      const both = [...sets[i].reports, ...sets[j].reports];
+      sets[Math.min(i, j)] = { reports: both, at: middle(both) };
+      sets.splice(Math.max(i, j), 1);
+      i = -1;
     }
     const old = this.groups;
-    this.groups = sets.map(reports => {
+    this.groups = sets.map(({ reports, at }) => {
       const key = reports.map(r => `${r.id}${r.open}${r.late}${r.label}${r.lat}${r.lng}${r.photo ? 'p' : ''}`).join();
       const same = old.find(g => g.key === key);
       if (same) return { ...same, reports };
-      const el = mark(reports), at = middle(reports);
+      const el = mark(reports);
       el.addEventListener('click', e => { e.stopPropagation(); this.press(reports); });
       const marker = new Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat(at).addTo(map);
       const parent = old.find(g => reports.every(r => g.reports.some(o => o.id === r.id)));
@@ -315,7 +347,11 @@ export class CityEngine {
     this.map.easeTo({ ...to, duration: this.moving ? duration : 0, essential: true });
   }
 
-  zoomBy(step: number) { this.slide({ zoom: this.map.getZoom() + step }, 500); }
+  /** One stop closer or further away: three presses from the whole city to the street. */
+  step(closer: boolean) {
+    const z = this.map.getZoom(), stops = STOPS.filter(s => (closer ? s > z + .3 : s < z - .3));
+    this.slide({ zoom: (closer ? stops[0] : stops.pop()) ?? z + (closer ? .8 : -.8) }, 700);
+  }
   north() { this.slide({ bearing: 0 }); }
   turn() { this.slide({ bearing: this.map.getBearing() + 45 }); }
 
@@ -337,14 +373,14 @@ export class CityEngine {
   }
 
   /**
-   * A flight in leaps, like changing character in GTA 5: up in three, across in
-   * two, down in three, then a glide to street level. Close by, it just slides.
+   * A flight like changing character in GTA 5: up in one move, then down in three
+   * jumps, the last of which leans over the rising buildings. Close by, it just slides.
    */
   async fly(to: Place): Promise<boolean> {
     const { map } = this;
     this.stop();
     map.stop();
-    const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b0 = map.getBearing(), b1 = to.bearing ?? b0;
+    const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b1 = to.bearing ?? map.getBearing();
     if (!this.moving) { map.jumpTo(to); return true; }
     const far = metres(from, to.center);
     if (z0 > 14.8 && to.zoom > 14.8 && far < 700) {
@@ -368,16 +404,29 @@ export class CityEngine {
       };
       requestAnimationFrame(frame);
     });
-    const high = Math.max(this.farthest(), to.zoom < 13 ? to.zoom : 12.4);
+    /** From here to there, with the target growing in place. */
+    const move = (ms: number, center: Point, zoom: number, bearing: number) => {
+      const z = map.getZoom(), a = map.getCenter().toArray() as Point, b = map.getBearing(), still = Math.abs(zoom - z) < .01;
+      return phase(ms, t => {
+        const e = smooth(t), now = mix(z, zoom, e), k = still ? e : (1 - 2 ** (z - now)) / (1 - 2 ** (z - zoom));
+        return { center: [mix(a[0], center[0], k), mix(a[1], center[1], k)], zoom: now, bearing: mix(b, bearing, e) };
+      });
+    };
+    const hold = () => phase(180, () => ({ center: map.getCenter().toArray() as Point, zoom: map.getZoom() }));
+    const high = Math.max(this.farthest(), CITY.zoom);
     try {
-      this.above = true;
-      if (z0 > high + .3) await phase(1700, t => ({ center: from, zoom: mix(z0, high, leaps(t, 3)), bearing: mix(b0, 0, smooth(Math.min(1, t * 3))) }));
-      const z = map.getZoom(), start = map.getCenter().toArray() as Point;
-      if (far > 60) await phase(1000, t => { const k = leaps(t, 2); return { center: [mix(start[0], to.center[0], k), mix(start[1], to.center[1], k)], zoom: mix(z, high, k) }; });
-      if (to.zoom > 15) {
-        await phase(2300, t => ({ center: to.center, zoom: mix(high, 15, leaps(t, 3)) }));
-        this.above = false;
-        await phase(2000, t => ({ center: to.center, zoom: mix(15, to.zoom, smooth(t)), bearing: mix(0, b1, smooth(t)) }));
+      this.above = z0 <= 15;
+      if (to.zoom <= high) await move(1500, to.center, high, 0);
+      else {
+        // Too far to the side to drop straight in: up first.
+        if (far > 40000 / 2 ** (z0 - high) && z0 > high + .3) { await move(1300, middlePoint(from, to.center), high, 0); await hold(); }
+        const down = [...STOPS.filter(s => s > map.getZoom() + .3 && s < to.zoom - .3), to.zoom];
+        for (const [i, zoom] of down.entries()) {
+          const last = i === down.length - 1;
+          this.above = zoom <= 15;
+          await move(last && zoom > 15 ? 1500 : 650, to.center, zoom, last && zoom > 15 ? b1 : 0);
+          if (!last) await hold();
+        }
       }
       this.stop();
       return true;
@@ -391,8 +440,7 @@ export class CityEngine {
     this.box.style.setProperty('--up', `${Math.round(48 + 40 * clamp((z - 15.4) / 1.2))}px`);
     if (z < 12.6) { this.events.onPlace('Navi Mumbai', 'Zoom in to see the streets'); return; }
     const near = AREAS.reduce((a, b) => (Math.hypot(b[1] - lng, b[2] - lat) < Math.hypot(a[1] - lng, a[2] - lat) ? b : a));
-    const inTown = lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
-    if (!inTown) { this.events.onPlace(near[0], 'Only Kharghar is in 3D for now'); return; }
+    if (!inTown(lng, lat)) { this.events.onPlace(near[0], 'Only Kharghar is in 3D for now'); return; }
     if (z < POP) { this.events.onPlace('Kharghar', z < 14 ? 'Keep zooming to see each building' : 'A little closer and the buildings pop up'); return; }
     const c = map.project([lng, lat]), road = map.getLayer('road') && map.queryRenderedFeatures([[c.x - 60, c.y - 60], [c.x + 60, c.y + 60]], { layers: ['road'] }).find(f => f.properties.n);
     this.events.onPlace('Kharghar', road ? String(road.properties.n).split(' - ')[0] : 'Drag to move, right-drag to turn');
