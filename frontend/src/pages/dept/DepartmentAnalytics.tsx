@@ -18,7 +18,7 @@ export const DepartmentAnalytics: React.FC = () => {
       get<WardHealthRow[]>('/api/analytics/wards'),
     ]);
     return { tickets, wards };
-  });
+  }, 60_000);
 
   if (loading) return <Spinner label="Loading performance" />;
   if (!data) return <LoadError title="Performance did not load" message={error!} onRetry={reload} />;

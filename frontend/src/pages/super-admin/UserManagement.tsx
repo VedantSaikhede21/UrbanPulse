@@ -35,7 +35,7 @@ function residentsFrom(tickets: StaffTicket[]): Resident[] {
 
 const Residents: React.FC = () => {
   const [search, setSearch] = useState('');
-  const { data, error, loading, reload } = useLoad(async get => residentsFrom(await get<StaffTicket[]>('/api/tickets')));
+  const { data, error, loading, reload } = useLoad(async get => residentsFrom(await get<StaffTicket[]>('/api/tickets')), 60_000);
 
   if (loading) return <SkeletonRows />;
   if (!data) return <LoadError title="The residents did not load" message={error!} onRetry={reload} />;

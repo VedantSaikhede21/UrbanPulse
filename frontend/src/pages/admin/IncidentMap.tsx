@@ -34,7 +34,7 @@ export const IncidentMap: React.FC = () => {
       get<Officer[]>('/api/officers').catch(() => [] as Officer[]),
     ]);
     return { tickets, officers };
-  });
+  }, 60_000);
   const tickets = useMemo(() => data?.tickets ?? [], [data]);
   const shown = useMemo(
     () => tickets.filter(t => show === 'all' || (show === 'open' ? !isDone(t) : show === 'late' ? isOverdue(t) : isDone(t))),

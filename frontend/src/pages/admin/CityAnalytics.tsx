@@ -17,7 +17,7 @@ export const CityAnalytics: React.FC = () => {
       get<WardHealthRow[]>('/api/analytics/wards'),
     ]);
     return { tickets, pulse, wards };
-  });
+  }, 60_000);
 
   if (loading) return <Spinner label="Loading the city overview" />;
   if (!data) return <LoadError title="The city overview did not load" message={error!} onRetry={reload} />;

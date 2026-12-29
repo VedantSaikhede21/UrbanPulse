@@ -54,7 +54,7 @@ export const StaffDirectory: React.FC = () => {
         : null,
     ]);
     return { me, officers: ownOfficers(officers, me), tickets, routing, requests };
-  });
+  }, 60_000);
 
   if (loading) return <SkeletonRows rows={8} className="h-14" />;
   if (!data) return <LoadError title="The team did not load" message={error!} onRetry={reload} />;

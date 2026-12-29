@@ -23,7 +23,7 @@ export const AdminDashboard: React.FC = () => {
       get<Officer[]>('/api/officers'),
     ]);
     return { tickets, officers };
-  });
+  }, 60_000);
 
   if (loading) return <Spinner label="Loading the overview" />;
   if (!data) return <LoadError title="The overview did not load" message={error!} onRetry={reload} />;
