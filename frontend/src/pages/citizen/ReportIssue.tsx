@@ -79,7 +79,8 @@ export const ReportIssue: React.FC = () => {
   const { toast } = useToast();
   const { world, flat } = useDesk();
   // A link may already say what is broken.
-  const asked = useSearchParams()[0].get('kind');
+  const [params] = useSearchParams();
+  const asked = params.get('kind');
   const [chosenKind, setChosenKind] = useState(() => KINDS.find(k => k.id === asked)?.category ?? '');
   const [words, setWords] = useState('');
   const [place, setPlace] = useState<LocationData | null>(null);
@@ -186,13 +187,24 @@ export const ReportIssue: React.FC = () => {
     setMissing('');
   }, []);
 
-  const usePhotoPlace = async () => {
-    if (photo?.latitude == null || photo.longitude == null) return;
-    const point = { latitude: photo.latitude, longitude: photo.longitude };
+  /** Puts the pin there, and the address as soon as it is known. */
+  const placeAt = useCallback(async (latitude: number, longitude: number) => {
+    const point = { latitude, longitude };
     changePlace(point);
     const address = await reverseGeocode(point.latitude, point.longitude);
     if (address) setPlace(now => (now?.latitude === point.latitude && now.longitude === point.longitude ? { ...point, address } : now));
+  }, [changePlace]);
+
+  const usePhotoPlace = () => {
+    if (photo?.latitude != null && photo.longitude != null) placeAt(photo.latitude, photo.longitude);
   };
+
+  // A building chosen on the city map comes along as `?at=latitude,longitude`.
+  const at = params.get('at');
+  useEffect(() => {
+    const [latitude, longitude] = (at ?? '').split(',').map(parseFloat);
+    if (Number.isFinite(latitude) && Number.isFinite(longitude) && insideCity(latitude, longitude)) placeAt(latitude, longitude);
+  }, [at, placeAt]);
 
   /* ---------- sending ---------- */
 
