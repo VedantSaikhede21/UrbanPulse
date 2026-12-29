@@ -13,17 +13,26 @@ export interface TownData {
   trees: number[];
   metro: Route[];
 }
+/** Metres east and north of the origin, and up. */
+export type Spot = [number, number, number];
 export interface TownLayer extends CustomLayerInterface {
   /** Flat building shapes, hidden over satellite pictures. */
   flat: boolean;
+  /** After sunset: windows and shops are lit. */
+  dark: boolean;
   /** False: no moving traffic, and buildings stand at once. */
   moving: boolean;
+  /** The building under a spot on the screen (-1 to 1 both ways), and where on it, in metres. */
+  pick(x: number, y: number): { id: number; at: Spot } | null;
+  /** Where a spot in the town is on the screen, -1 to 1 both ways. Null when it is behind the camera. */
+  place(at: Spot): [number, number] | null;
   /** Not on screen: stop asking for new frames. */
   asleep: boolean;
 }
 
 const M_PER_DEG = 110650;
-const SUN = [-0.62, 0.46]; // how far a shadow falls, in metres per metre of height
+// How far a shadow falls, in metres per metre of height: by day, and with the sun low.
+const SUNS = [[-0.95, 0.62], [-1.5, 0.9]];
 const POP_AT = 16.1, SINK_AT = 15.75;    // zoom at which the town pops up, and lies down again
 const WAVE = 760, POP = 0.8, WAIT = 0.35; // metres a second the wave runs outwards; seconds one building takes; seconds it may hesitate
 const FAR = 3200, CLOCK_END = FAR / WAVE + POP + WAIT;
@@ -41,11 +50,11 @@ layout(location=0) in vec2 pos; layout(location=1) in float ground; layout(locat
 layout(location=3) in vec3 norm; layout(location=4) in vec4 info; // along the wall, height, seed, kind
 layout(location=5) in vec2 mid; // the building's middle, so it rises as one piece
 uniform mat4 m; uniform float exag, shadow; uniform vec2 sun; uniform vec3 scale;
-out vec3 n; out vec4 i; out float h, r;
+out vec3 n; out vec4 i; out float h, r; flat out float seed;
 ${RISE}
 void main(){
   r = rise(mid, info.z);
-  h = up; n = norm; i = info;
+  h = up; n = norm; i = info; seed = info.z;
   float z = up * r, on = min(shadow, 1.); // shadow: 0 solid, 1 shadow, 2 the flat shape on the ground
   vec2 p = pos + (shadow > 1.5 ? 0. : shadow) * sun * z;
   gl_Position = m * vec4(p * scale.xy, (ground * exag + mix(z, .35, on)) * scale.z, 1.);
@@ -53,39 +62,70 @@ void main(){
 
 const FRAG = `#version 300 es
 precision highp float;
-in vec3 n; in vec4 i; in float h, r; uniform float shadow, fade; uniform vec3 light; out vec4 o;
+in vec3 n; in vec4 i; in float h, r; flat in float seed; uniform float shadow, fade, dusk; uniform vec3 light; out vec4 o;
 const vec3 INK = vec3(.031,.137,.102), FOREST = vec3(.043,.353,.235), SAGE = vec3(.616,.718,.604);
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float noise(vec2 p){ vec2 a = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(hash(a), hash(a+vec2(1,0)), f.x), mix(hash(a+vec2(0,1)), hash(a+vec2(1,1)), f.x), f.y); }
 void main(){
-  if (shadow > 1.5) { if (n.z < .5 || i.w > 3.5) discard; o = vec4(mix(vec3(.57,.68,.56), vec3(.70,.79,.68), fract(i.z * 7.3)), 1.) * fade; return; }
-  if (shadow > .5) { o = vec4(INK, 1.) * .26 * fade * min(r, 1.); return; }
-  float seed = i.z, kind = i.w, tall = i.y;
-  vec3 wall = mix(vec3(.985,.99,.975), vec3(.86,.895,.84), fract(seed * 7.3));
-  if (fract(seed * 31.7) > .86) wall = mix(wall, SAGE, .45);
-  if (kind > 5.5) wall = INK * 1.6;                       // water tanks
-  else if (kind > 4.5) wall = vec3(.93,.95,.91);          // stair rooms on roofs
-  else if (kind > 3.5) wall = vec3(.80,.85,.79);          // metro line
+  if (shadow > 1.5) { if (n.z < .5 || i.w > 3.5) discard; o = vec4(mix(vec3(.62,.66,.61), vec3(.24,.31,.28), dusk), 1.) * fade; return; }
+  if (shadow > .5) { o = vec4(INK, 1.) * mix(.36,.42,dusk) * fade * min(r, 1.); return; }
+  float kind = i.w, tall = i.y;
+  float pick = fract(seed * 7.3);
+  // Concrete, plaster and painted plaster.
+  vec3 wall = pick < .30 ? vec3(.955,.955,.935) : pick < .55 ? vec3(.86,.86,.83) : pick < .75 ? vec3(.77,.785,.755) : pick < .90 ? vec3(.74,.80,.72) : vec3(.62,.72,.63);
+  if (kind > 5.5) wall = vec3(.10,.13,.12);
+  else if (kind > 4.5) wall = vec3(.84,.85,.82);
+  else if (kind > 3.5) wall = vec3(.76,.78,.75);
   float sunny = max(dot(normalize(n), light), 0.);
-  vec3 c = wall * (.60 + .46 * sunny);
+  float grain = noise(vec2(i.x * 1.3, h * 1.3)) * .5 + noise(vec2(i.x * 5., h * 5.)) * .5;
+  vec3 c = wall * (dusk > .5 ? .50 + .56 * sunny : .66 + .50 * sunny);
+  float glow = 0.;
   if (n.z > .5) {
-    c = wall * 1.0;
-    if (kind > 1.5 && kind < 2.5) c = mix(c, SAGE, .35);  // schools and hospitals
-    if (kind > 2.5 && kind < 3.5) c = mix(c, FOREST, .55); // places of worship
+    c = mix(vec3(.93,.935,.915), vec3(.80,.82,.785), step(.5, fract(seed * 13.7))) * (.92 + .1 * grain);
+    if (kind > 1.5 && kind < 2.5) c = mix(c, SAGE, .45);
+    if (kind > 2.5 && kind < 3.5) c = mix(c, FOREST, .55);
+    if (kind > 5.5) c = vec3(.16,.19,.17);
   } else {
+    c *= .93 + .12 * grain;
     if (kind < 3.5) {
       float floors = max(1., floor(tall / 3.1)), fh = tall / floors;
-      vec2 cell = vec2(i.x / 3.3, h / fh), d = fwidth(cell), f = fract(cell);
+      vec2 cell = vec2(i.x / 3.3, h / fh), d = fwidth(cell), f = fract(cell), id = floor(cell);
       float near = 1. - smoothstep(.22, .75, max(d.x, d.y));
-      vec2 lo = smoothstep(vec2(.24,.30) - d, vec2(.24,.30) + d, f), hi = 1. - smoothstep(vec2(.76,.80) - d, vec2(.76,.80) + d, f);
+      vec2 lo = smoothstep(vec2(.20,.30) - d, vec2(.20,.30) + d, f), hi = 1. - smoothstep(vec2(.80,.82) - d, vec2(.80,.82) + d, f);
       float win = lo.x * hi.x * lo.y * hi.y;
-      if (kind > .5 && kind < 1.5) win = lo.y * hi.y;     // shops and offices: glass bands
-      float lit = fract(sin(dot(floor(cell), vec2(12.9, 78.2)) + seed * 91.) * 4375.5);
-      vec3 glass = mix(INK, FOREST, .35 + .4 * lit) * (.8 + .5 * sunny);
-      c = mix(c, glass, mix(.22, win * .80, near) * step(tall, 400.));
-      float slab = 1. - smoothstep(.0, .07 + d.y, f.y);   // floor edges
-      c = mix(c, wall * (.72 + .3 * sunny), slab * near * .5);
+      bool office = kind > .5 && kind < 1.5;
+      if (office) win = lo.y * hi.y * (1. - .8 * (1. - smoothstep(.03, .05 + d.x, f.x)));
+      float lit = hash(id + seed * 91.);
+      // Glass mirrors the sky towards the top
+      vec3 glass = mix(vec3(.10,.17,.15), vec3(.50,.60,.57), .20 + .55 * smoothstep(.3, .82, f.y) * (.35 + .65 * lit)) * (.75 + .45 * sunny);
+      // The window sits deep in the wall: a dark line at its top and side
+      float deep = max(smoothstep(.70, .80, f.y), 1. - smoothstep(.20, .27, f.x)) * (office ? .3 : 1.);
+      glass *= 1. - .55 * deep;
+      c = mix(c, glass, mix(.25, win * .95, near) * step(tall, 400.));
+      // Balconies on some of the bays.
+      float bay = step(.62, hash(vec2(id.x, floor(seed * 40.)))) * (office ? 0. : 1.) * step(9., tall);
+      float rail = bay * (1. - smoothstep(.30, .33 + d.y, f.y)) * step(.06, f.x) * step(f.x, .94);
+      c = mix(c, wall * (.74 + .42 * sunny) * mix(1., .8, step(.5, fract(f.x * 9.))), rail * near);
+      float under = bay * smoothstep(.86, .99, f.y);
+      c *= 1. - .45 * under * near;
+      // The floor edge catches light, rain streaks run below it
+      float slab = 1. - smoothstep(.0, .06 + d.y, f.y);
+      c = mix(c, wall * (.78 + .4 * sunny), slab * near * .65);
+      c *= 1. - .16 * near * smoothstep(.45, 1., noise(vec2(i.x * 2.6, h * .18 + seed * 50.)));
+      // Shops at the street.
+      if (id.y < .5 && tall > 6. && tall < 60. && hash(vec2(seed, 3.)) > .45) {
+        float bayx = hash(vec2(floor(i.x / 4.2), seed));
+        vec3 shop = mix(vec3(.12,.17,.15), vec3(.34,.40,.37), smoothstep(.1,.7,f.y) * bayx);
+        vec3 awning = bayx > .72 ? FOREST : bayx > .45 ? SAGE : vec3(.90,.91,.88);
+        c = mix(c, f.y > .72 ? awning * (.65 + .5 * sunny) : shop, near * step(.05, fract(i.x / 4.2)));
+        glow = max(glow, dusk * near * step(f.y, .72) * step(.35, bayx) * .8);
+      }
+      glow = max(glow, dusk * win * step(.60, lit) * (office ? .55 : .85) * mix(.35, 1., near) * step(tall, 400.));
+      c *= 1. - .22 * near * smoothstep(1.6, .2, tall - h) * step(tall - h, .9);
     }
-    c *= mix(.70, 1., smoothstep(0., 9., h));             // darker near the street
+    c *= mix(.58, 1., smoothstep(0., 8., h));
   }
+  if (dusk > .5) { c = c * vec3(.30,.38,.36) + vec3(.015,.04,.035); c += vec3(.10,.09,.07) * sunny; c = mix(c, vec3(1.,.93,.80), glow); }
   o = vec4(c, 1.) * fade;
 }`;
 
@@ -102,11 +142,11 @@ void main(){
   gl_Position = m * vec4(q * scale.xy, (at.z * exag + mix(p.z, .35, shadow)) * scale.z, 1.);
 }`;
 const TREE_FRAG = `#version 300 es
-precision highp float; in vec3 n; in float s, g; uniform float shadow; uniform vec3 light; out vec4 o;
+precision highp float; in vec3 n; in float s, g; uniform float shadow, dusk; uniform vec3 light; out vec4 o;
 void main(){
   if (shadow > .5) { o = vec4(.031,.137,.102,1.) * .22 * min(g, 1.); return; }
   vec3 c = mix(vec3(.043,.353,.235), vec3(.36,.53,.38), s);
-  o = vec4(c * (.62 + .62 * max(dot(normalize(n), light), 0.)), 1.);
+  o = vec4(c * (.62 + .62 * max(dot(normalize(n), light), 0.)) * mix(vec3(1.), vec3(.34,.42,.38), dusk), 1.);
 }`;
 
 // Cars and metro coaches: one small shape, stretched for each.
@@ -124,12 +164,12 @@ void main(){
   gl_Position = m * vec4(p * scale.xy, (at.z * exag + mix(z + .25, .4, shadow)) * scale.z, 1.);
 }`;
 const RIDE_FRAG = `#version 300 es
-precision highp float; in vec3 n; in float paint, cab; uniform float shadow; uniform vec3 light; out vec4 o;
+precision highp float; in vec3 n; in float paint, cab; uniform float shadow, dusk; uniform vec3 light; out vec4 o;
 void main(){
   if (shadow > .5) { o = vec4(.031,.137,.102,1.) * .24; return; }
   vec3 c = paint < .5 ? vec3(.99) : paint < 1.5 ? vec3(.10,.20,.16) : paint < 2.5 ? vec3(.043,.40,.27) : vec3(.72,.80,.70);
   c = mix(c, vec3(.05,.15,.12), cab * .85);
-  o = vec4(c * (.62 + .45 * max(dot(normalize(n), light), 0.)), 1.);
+  o = vec4(c * (.62 + .45 * max(dot(normalize(n), light), 0.)) * mix(vec3(1.), vec3(.34,.42,.38), dusk), 1.);
 }`;
 
 function rideShape() {
@@ -258,11 +298,44 @@ export function townLayer(data: TownData, drives: Route[], MercatorCoordinate: t
   type Program = ReturnType<typeof program>;
   let map: GlMap, town: Program, trees: Program, rides: Program, townVao: WebGLVertexArrayObject, treeVao: WebGLVertexArrayObject, rideVao: WebGLVertexArrayObject;
   let rideBuffer: WebGLBuffer, treeBuffer: WebGLBuffer, treesAt: number[] | undefined, count = 0, treeCount = 0, treeIndex = 0, moving: ReturnType<typeof traffic>;
-  let clock = 0, last = 0, seconds = 0, heart = [0, 0], kept: WebGLBuffer[] = [];
-  const len = Math.hypot(SUN[0], SUN[1], 1.05), light = [-SUN[0] / len, -SUN[1] / len, 1.05 / len];
+  let view: number[] | undefined, clock = 0, last = 0, seconds = 0, heart = [0, 0], kept: WebGLBuffer[] = [];
+  const lights = SUNS.map(([x, y]) => { const l = Math.hypot(x, y, 1.05); return [-x / l, -y / l, 1.05 / l]; });
+
+  /** Across, up and depth, before the division by depth. */
+  const clip = ([x, y, z]: Spot, v: number[]): Spot => {
+    const at = [x * scale[0], y * scale[1], z * scale[2]], row = (k: number) => v[k] * at[0] + v[4 + k] * at[1] + v[8 + k] * at[2] + v[12 + k];
+    return [row(0), row(1), row(3)];
+  };
 
   return {
-    id: 'town', type: 'custom', renderingMode: '3d', flat: true, moving: true, asleep: false,
+    place(at) {
+      if (!view) return null;
+      const [x, y, w] = clip(at, view);
+      return w > 0 ? [x / w, y / w] : null;
+    },
+    pick(px, py) {
+      if (!view || !clock) return null;
+      let best: { id: number; at: Spot } | null = null, nearest = 0; // the largest 1 / depth is the closest
+      for (const [id, [h, g, , ring]] of data.buildings.entries()) {
+        const corners: Spot[] = [], n = ring.length / 2;
+        for (const z of [g * exaggeration, g * exaggeration + h]) for (let k = 0; k < n; k++) corners.push([ring[k * 2], ring[k * 2 + 1], z]);
+        const seen = corners.map(c => clip(c, view!)), xs = seen.map(([x, , w]) => x / w), ys = seen.map(([, y, w]) => y / w);
+        if (seen.some(c => c[2] <= 0) || Math.min(...xs) > px || Math.max(...xs) < px || Math.min(...ys) > py || Math.max(...ys) < py) continue;
+        const faces = earcut(ring).map(k => k + n);
+        for (let k = 0; k < n; k++) { const next = (k + 1) % n; faces.push(k, next, next + n, k, next + n, k + n); }
+        for (let f = 0; f < faces.length; f += 3) {
+          const [a, b, c] = faces.slice(f, f + 3), area = (xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a]);
+          const s = ((px - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (py - ys[a])) / area, t = ((xs[b] - xs[a]) * (py - ys[a]) - (px - xs[a]) * (ys[b] - ys[a])) / area;
+          if (!(s >= 0 && t >= 0 && s + t <= 1)) continue;
+          const parts = [(1 - s - t) / seen[a][2], s / seen[b][2], t / seen[c][2]], close = parts[0] + parts[1] + parts[2];
+          if (close <= nearest) continue;
+          nearest = close;
+          best = { id, at: [0, 1, 2].map(k => (parts[0] * corners[a][k] + parts[1] * corners[b][k] + parts[2] * corners[c][k]) / close) as Spot };
+        }
+      }
+      return best;
+    },
+    id: 'town', type: 'custom', renderingMode: '3d', flat: true, dark: false, moving: true, asleep: false,
     onAdd(m, context) {
       const gl = context as Gl;
       map = m; kept = [];
@@ -306,9 +379,10 @@ export function townLayer(data: TownData, drives: Route[], MercatorCoordinate: t
       // Moved to the origin in double precision, so nothing shakes up close.
       const a = args.defaultProjectionData.mainMatrix, m = Float32Array.from(a as ArrayLike<number>);
       for (let k = 0; k < 4; k++) m[12 + k] = a[k] * o.x + a[4 + k] * o.y + a[12 + k];
+      view = Array.from(m);
       const use = ({ p, u }: Program, shadow: number) => {
         gl.useProgram(p); gl.uniformMatrix4fv(u.m, false, m); gl.uniform1f(u.clock, clock); gl.uniform2fv(u.heart, heart); gl.uniform1f(u.exag, exaggeration);
-        gl.uniform1f(u.shadow, shadow); gl.uniform2fv(u.sun, SUN); gl.uniform3fv(u.scale, scale); gl.uniform3fv(u.light, light); gl.uniform1f(u.fade ?? null, fade);
+        gl.uniform1f(u.shadow, shadow); gl.uniform2fv(u.sun, SUNS[+this.dark]); gl.uniform3fv(u.scale, scale); gl.uniform3fv(u.light, lights[+this.dark]); gl.uniform1f(u.dusk, +this.dark); gl.uniform1f(u.fade ?? null, fade);
       };
       const drawTown = (s: number) => { use(town, s); gl.bindVertexArray(townVao); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0); };
       const drawTrees = (s: number) => { if (!clock) return; use(trees, s); gl.bindVertexArray(treeVao); gl.drawElementsInstanced(gl.TRIANGLES, treeIndex, gl.UNSIGNED_SHORT, 0, treeCount); };
