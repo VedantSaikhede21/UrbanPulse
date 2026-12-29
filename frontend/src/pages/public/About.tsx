@@ -43,7 +43,7 @@ export const About: React.FC = () => {
       <figure className="grid overflow-hidden rounded-2xl md:grid-cols-2">
         {[['block-broken', 'A street with a pothole full of water', 'Reported'], ['block-fixed', 'The same street with a fresh, dry surface', 'Fixed and checked']].map(([file, alt, label]) => (
           <div key={file} className="relative">
-            <img src={`/story/v2/img/${file}.webp`} alt={alt} className="h-full max-h-[420px] w-full object-cover" />
+            <img src={`/story/v2/img/${file}-1280.webp`} alt={alt} width={1280} height={800} className="h-full max-h-[420px] w-full object-cover" />
             <figcaption className="absolute bottom-4 left-4 rounded-full bg-ink px-4 py-1.5 font-semibold text-paper">{label}</figcaption>
           </div>
         ))}
