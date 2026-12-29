@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { getDefaultMap, getMotion, setDefaultMap } from '../../lib/preferences';
-import { CITY, CityEngine, TOWN, loadCity, type CityReport } from './engine';
+import { CITY, CityEngine, TOWN, loadCity, type Building, type CityReport } from './engine';
 import { t } from '../../lib/i18n';
 import { satelliteAttribution } from '../../lib/mapTiles';
 import { CREDITS } from './style';
+import { isDark } from './light';
+import { BuildingCard } from './BuildingCard';
+import { Compass, Scale } from './Instruments';
 
 export interface CityMapItem extends CityReport {
   category: string;
@@ -22,19 +25,25 @@ interface Props {
   filters: ReactNode;
   /** Switches that belong next to "Satellite". */
   switches: ReactNode;
+  /** How many open reports are close to a spot. */
+  openNear: (lat: number, lng: number) => number;
+  /** Staff cannot send reports. */
+  canReport: boolean;
   /** This computer cannot draw the map. */
   onFail: () => void;
 }
 
 /** The city in 3D over the whole window, with a card on a stem for every report. */
-export default function CityMap({ items, heat, moving, lead, filters, switches, onFail }: Props) {
+export default function CityMap({ items, heat, moving, lead, filters, switches, openNear, canReport, onFail }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<CityEngine | null>(null);
   const [drawn, setDrawn] = useState(false);
   const [round, setRound] = useState(0);
   const [place, setPlace] = useState({ title: 'Kharghar', note: '' });
   const [chosen, setChosen] = useState<string[]>([]);
+  const [building, setBuilding] = useState<Building | null>(null);
   const [photo, setPhoto] = useState(() => getDefaultMap() === 'satellite');
+  const [dark, setDark] = useState(isDark);
   const [photoTrouble, setPhotoTrouble] = useState(false);
   const [full, setFull] = useState(false);
   const seen = useRef(new Set<string>());
@@ -47,11 +56,12 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
     loadCity().then(data => {
       if (gone) return;
       made = new CityEngine(box.current!, data, {
-        onChoose: setChosen,
+        onChoose: ids => { setChosen(ids); setBuilding(null); },
+        onBuilding: setBuilding,
         onPlace: (title, note) => setPlace(p => (p.title === title && p.note === note ? p : { title, note })),
         onPhotoTrouble: setPhotoTrouble,
         onLost: () => setRound(r => r + 1),
-      });
+      }, isDark());
       made.map.once('load', () => {
         if (getMotion()) made?.open();
         setDrawn(true);
@@ -70,13 +80,19 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
   }, [round]);
 
   useEffect(() => { engine?.setMoving(moving); }, [engine, moving]);
+  // The sun can set while someone is looking. A satellite picture is always a day picture.
+  useEffect(() => {
+    const id = setInterval(() => setDark(isDark()), 60000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => { engine?.setDark(dark && !photo); }, [engine, dark, photo]);
   useEffect(() => { engine?.setHeat(heat); }, [engine, heat]);
   useEffect(() => { engine?.setPhoto(photo); }, [engine, photo]);
   useEffect(() => { engine?.setReports(items); }, [engine, items]);
   useEffect(() => { engine?.setChosen(chosen); }, [engine, chosen]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setChosen([]); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setChosen([]); setBuilding(null); } };
     const change = () => setFull(!!document.fullscreenElement);
     document.addEventListener('keydown', key);
     document.addEventListener('fullscreenchange', change);
@@ -93,11 +109,12 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
     if (!item) return;
     seen.current.add(item.id);
     setChosen([]);
+    setBuilding(null);
     if (await engine!.visit(item)) setChosen([item.id]);
   }, [engine, items]);
 
   const open = items.filter(i => chosen.includes(i.id));
-  const go = (to: typeof CITY) => { setChosen([]); engine?.fly(to); };
+  const go = (to: typeof CITY) => { setChosen([]); setBuilding(null); engine?.fly(to); };
   const wide = place.title === 'Navi Mumbai';
 
   return (
@@ -122,7 +139,10 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
       )}
 
       {photo && photoTrouble && <p role="status" className="city-trouble">{t('The satellite picture could not load. The marks are still in the right place.')}</p>}
+      {engine && drawn && building && <BuildingCard key={building.at.join()} engine={engine} building={building} open={openNear(building.lat, building.lng)} canReport={canReport} onClose={() => setBuilding(null)} />}
+      {engine && drawn && <Scale engine={engine} />}
       <div className="city-tools">
+        {engine && drawn && <Compass engine={engine} />}
         <button type="button" aria-label={full ? t('Leave full screen') : t('Full screen')} title={full ? t('Leave full screen') : t('Full screen')} onClick={() => (full ? document.exitFullscreen() : box.current?.closest('.city')?.requestFullscreen?.())}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
         </button>

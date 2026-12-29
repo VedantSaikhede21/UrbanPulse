@@ -165,6 +165,7 @@ export const PublicMap: React.FC = () => {
 
   if (error && !updatedAt) return <LoadError title={t('The live map did not load')} message={error} onRetry={loadData} />;
 
+  const openNear = (lat: number, lng: number) => tickets.filter(r => isOpenStatus(r.status) && Math.hypot((r.latitude - lat) * 110650, (r.longitude - lng) * 105200) <= 100).length;
   const alerts = pulse?.pulse_alerts ?? [];
   /** Each city body once, with its numbers. */
   const bodies = [...new Map(wards.flatMap(w => (w.civic_body ? [[w.civic_body, w.helplines] as const] : [])))];
@@ -203,6 +204,7 @@ export const PublicMap: React.FC = () => {
           <Suspense fallback={null}>
             <CityMap
               items={items} heat={showHeatmap} moving={moving} lead={lead} filters={filters} onFail={() => setIn3D(false)}
+              openNear={openNear} canReport={!role || role === 'citizen'}
               switches={<>{heatSwitch}<button type="button" aria-pressed={moving} onClick={() => { setMotion(!moving); setMoving(!moving); }}>{t('Animation')}</button></>}
             />
           </Suspense>
