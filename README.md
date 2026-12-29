@@ -193,6 +193,17 @@ uvicorn app.main:app --reload
 
 The API starts at `http://localhost:8000`. Docs at `http://localhost:8000/docs`.
 
+### The first super admin
+
+Nobody is staff on a new database. Sign up on the website, sign in once, then run this with `DATABASE_URL` set to the same database:
+
+```bash
+cd backend
+python scripts/create_super_admin.py you@example.com --name "Your Name"
+```
+
+After that, new staff ask for access on the website and are approved under People and access.
+
 ### 3. Frontend Setup
 
 ```bash

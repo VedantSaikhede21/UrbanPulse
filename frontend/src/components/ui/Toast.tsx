@@ -114,6 +114,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {children}
       <div
         className="fixed bottom-4 right-4 z-[100] flex flex-col-reverse gap-2 max-w-sm w-full pointer-events-none"
+        role="region"
         aria-label="Notifications"
       >
         {toasts.map(t => (

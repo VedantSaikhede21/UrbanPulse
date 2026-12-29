@@ -38,7 +38,7 @@ function inView(t: StaffTicket, view: View, now: number): boolean {
 }
 
 const VIEWS: [View, string][] = [
-  ['all', 'All open'], ['overdue', 'Late'], ['soon', 'Due soon'], ['ontime', 'On time'], ['escalated', 'Raised'], ['none', 'No deadline'],
+  ['all', 'All open'], ['overdue', 'Late'], ['soon', 'Due soon'], ['ontime', 'On time'], ['escalated', 'Raised as late'], ['none', 'No deadline'],
 ];
 
 const LateReports: React.FC = () => {
@@ -105,7 +105,7 @@ const LateReports: React.FC = () => {
                         <div className={`h-full rounded-full ${late ? 'bg-pink' : 'bg-forest'}`} style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} />
                       </div>
                     )}
-                    {t.escalated_at && <p className="mt-1.5 text-sm text-muted">Raised {formatDateTime(t.escalated_at)}</p>}
+                    {t.escalated_at && <p className="mt-1.5 text-sm text-muted">Raised as late {formatDateTime(t.escalated_at)}</p>}
                   </div>
                   <div className="text-sm">
                     <StatusBadge ticket={t} hideFlag />

@@ -94,7 +94,8 @@ export const PublicLayout: React.FC<{ children: React.ReactNode }> = ({ children
       </header>
 
       {user && <CommandPalette items={[...links, ...accountLinks(role)]} />}
-      <main id="main-content" className="flex-1">{children}</main>
+      {/* At least a window high, so the footer does not jump while a page loads. */}
+      <main id="main-content" className="min-h-screen flex-1">{children}</main>
 
       <footer className="on-forest bg-ink text-paper">
         <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-6 px-5 py-10 md:px-10">

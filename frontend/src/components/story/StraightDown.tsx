@@ -77,8 +77,8 @@ export const StraightDown: React.FC = () => {
           <Link to="/about">About</Link>
         </nav>
         <div className="sd-nav-right">
-          <button type="button" className="sd-motion" aria-pressed={moving} onClick={() => chooseMotion(!moving)}>
-            {moving ? 'Motion on' : 'Motion off'}
+          <button type="button" className="sd-motion" onClick={() => chooseMotion(!moving)}>
+            {moving ? 'Turn motion off' : 'Turn motion on'}
           </button>
           {user ? <Link to="/auth/post-login">My dashboard</Link> : <Link to="/auth/citizen-login">Sign in</Link>}
           <Link className="sd-pill" to={REPORT_PATH}>Report a problem</Link>

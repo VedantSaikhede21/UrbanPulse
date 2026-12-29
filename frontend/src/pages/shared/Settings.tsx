@@ -147,7 +147,6 @@ export const Settings: React.FC = () => {
               </Row>
             </>
           )}
-          <Row label={t('Push and email')} detail={t('Browser push and email digests are not available yet.')}>{t('Not available')}</Row>
         </Rows>
       </Section>
 

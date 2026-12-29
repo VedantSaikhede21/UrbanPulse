@@ -4,7 +4,7 @@ import { Scene } from '../../components/app/Scene';
 import { kindName } from '../../components/app/kinds';
 import { LoadError, Notice, Page, Spinner } from '../../components/ui/kit';
 import { apiFetch, lastAnswer } from '../../lib/api';
-import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
+import { areaWords, avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { t } from '../../lib/i18n';
 import type { CityPulse } from '../../lib/types';
@@ -41,13 +41,16 @@ export const WardHealth: React.FC = () => {
 
   const cityScore = avgUhs(wards);
   const scored = [...wards].sort((a, b) => (b.uhs_score ?? -1) - (a.uhs_score ?? -1));
-  const best = scored[0]?.uhs_score != null ? scored[0] : null;
+  const best = scored.find(w => w.uhs_score !== null);
+  const worst = scored.filter(w => w.uhs_score !== null).pop();
 
   const most = Math.max(1, ...pulse.trending_categories.map(c => c.count));
 
   return (
     <Page
-      title={best ? t('{area} is doing best right now', { area: best.name }) : t('No area has enough reports yet')}
+      title={!best || !worst ? t('No area has enough reports yet')
+        : uhsBand(worst.uhs_score).critical ? t('{area} needs the most help right now', { area: worst.name })
+        : t('{area} is doing best right now', { area: best.name })}
       lead={t('Find your area, with who is responsible and whom to call.')}
     >
       {pulse.pulse_alerts.length > 0 && (
@@ -81,7 +84,7 @@ export const WardHealth: React.FC = () => {
 
       <section className="!mt-14">
         <h2 className="text-[2.2rem]">{t('Every area')}</h2>
-        <p className="mb-6 mt-2 max-w-[70ch] text-muted">{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('Area edges are approximate, not official ward lines.')}</p>
+        <p className="mb-6 mt-2 max-w-[70ch] text-muted">{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('An area gets a score once it has {n} reports.', { n: 5 })} {t('Area edges are approximate, not official ward lines.')}</p>
         <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {scored.map(ward => {
             const band = uhsBand(ward.uhs_score);
@@ -90,7 +93,7 @@ export const WardHealth: React.FC = () => {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h3 className="text-2xl">{ward.name}</h3>
-                    <p className={`mt-2 ${band.critical ? 'w-fit marked' : 'text-muted'}`}>{t(band.label)}</p>
+                    <p className={`mt-2 ${band.critical ? 'w-fit marked' : 'text-muted'}`}>{areaWords(ward)}</p>
                   </div>
                   <p className="font-display text-[3.6rem] leading-[.85] tnum">{ward.uhs_score === null ? <span className="text-sage" aria-label={t('No score')}>?</span> : ward.uhs_score.toFixed(0)}</p>
                 </div>

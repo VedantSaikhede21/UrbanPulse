@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
+import { SearchBox } from '../../components/ui/SearchBox';
 import { SlaCountdown } from '../../components/ui/SlaCountdown';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { Table, type Column } from '../../components/ui/Table';
+import { useAuth } from '../../context/AuthContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { formatDateTime, isDone, isOpen, isOverdue, priorityLevel, shortId, useLoad, type StaffTicket } from '../../lib/staff';
+import { statusLabel } from '../../lib/ticketStatus';
+import { plural } from '../../lib/time';
 import type { Officer } from '../../lib/types';
 import { TicketPanel } from '../dept/TicketPanel';
 import { Figures, LoadError, Page, RefreshError, Section, Spinner, plainButton } from '../../components/ui/kit';
 
 export const AdminDashboard: React.FC = () => {
   useDocumentTitle('Everything at a glance');
+  const { role } = useAuth();
+  const [search, setSearch] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const { data, error, loading, reload } = useLoad(async get => {
     const [tickets, officers] = await Promise.all([
@@ -17,7 +23,7 @@ export const AdminDashboard: React.FC = () => {
       get<Officer[]>('/api/officers'),
     ]);
     return { tickets, officers };
-  });
+  }, 60_000);
 
   if (loading) return <Spinner label="Loading the overview" />;
   if (!data) return <LoadError title="The overview did not load" message={error!} onRetry={reload} />;
@@ -26,7 +32,13 @@ export const AdminDashboard: React.FC = () => {
   const open = tickets.filter(isOpen).length;
   const late = tickets.filter(t => isOverdue(t)).length;
   // The server does not promise an order, so the newest are picked here.
-  const recent = [...tickets].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).slice(0, 8);
+  const recent = [...tickets].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const needle = search.trim().toLowerCase().replace(/^#/, '');
+  const officerName = (id?: string | null) => officers.find(o => o.id === id)?.name ?? '';
+  // Eight at a glance; a search looks through all of them.
+  const rows = needle
+    ? recent.filter(t => `${t.id} ${t.category} ${t.description ?? ''} ${statusLabel(t.status)} ${officerName(t.assigned_officer_id)}`.toLowerCase().includes(needle))
+    : recent.slice(0, 8);
 
   const columns: Column<StaffTicket>[] = [
     {
@@ -60,12 +72,13 @@ export const AdminDashboard: React.FC = () => {
         // Field officers only, as on the department overview.
         { label: 'Active officers', value: officers.filter(o => o.is_active && o.role === 'officer').length },
       ]} />
-      <Section title="Latest reports">
-        <Table columns={columns} data={recent} keyAccessor={t => t.id} onRowClick={t => setOpenId(t.id)}
-          emptyState={{ title: 'No reports yet', message: 'The newest reports appear here.' }} />
+      <Section title={needle ? `${plural(rows.length, 'report')} found` : 'Latest reports'}>
+        {tickets.length > 0 && <div className="mb-5 flex"><SearchBox label="Search all reports" placeholder="Search all reports by number, problem, stage or officer" value={search} onChange={setSearch} /></div>}
+        <Table columns={columns} data={rows} pageSize={needle ? 10 : undefined} keyAccessor={t => t.id} onRowClick={t => setOpenId(t.id)}
+          emptyState={needle ? { title: 'Nothing matches', message: 'Change the search.' } : { title: 'No reports yet', message: 'The newest reports appear here.' }} />
       </Section>
       {tickets.filter(t => t.id === openId).map(t => (
-        <TicketPanel key={t.id} ticket={t} officers={officers} role="super_admin" onClose={() => setOpenId(null)} onChanged={reload} />
+        <TicketPanel key={t.id} ticket={t} officers={officers} role={role} onClose={() => setOpenId(null)} onChanged={reload} />
       ))}
     </Page>
   );

@@ -30,7 +30,7 @@ export const StreetEndings: React.FC = () => {
       <div className="hm-endings">
         {ENDINGS.map(({ title, lit, steps }) => (
           <div key={title} className={lit ? 'is-lit' : undefined}>
-            <h3>{title}{lit && <small>an example, not a real case</small>}</h3>
+            <h3>{title}{lit && ' '}{lit && <small>an example, not a real case</small>}</h3>
             <ol>{steps.map(([what, when]) => <li key={what}>{what}{when && <><br />{when}</>}</li>)}</ol>
           </div>
         ))}

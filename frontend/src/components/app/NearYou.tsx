@@ -29,8 +29,8 @@ export function openAround(all: PublicTicket[], lat: number, lng: number, ownIds
 export const awayWords = (metres: number): string =>
   metres < 1000 ? t('{n} m away', { n: Math.round(metres / 10) * 10 }) : t('{n} km away', { n: (metres / 1000).toFixed(1) });
 
-/** The reports around the resident's latest one, or a chosen spot. */
-export function useNear(latest: [number, number] | null, ownIds: Set<string>) {
+/** The reports around the resident's latest one, or a chosen spot. Waits until `ready`, when it is known if there is a latest one. */
+export function useNear(latest: [number, number] | null, ownIds: Set<string>, ready: boolean) {
   const [here, setHere] = useState<[number, number] | null>(null);
   const [note, setNote] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -41,6 +41,7 @@ export function useNear(latest: [number, number] | null, ownIds: Set<string>) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
     setFailed(false);
     apiFetch(path)
@@ -51,7 +52,7 @@ export function useNear(latest: [number, number] | null, ownIds: Set<string>) {
       .then((data: PublicTicket[]) => { if (!cancelled) setAll(data); })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [path, attempt]);
+  }, [path, attempt, ready]);
 
   const locate = () => {
     setNote(t('Finding you…'));
@@ -66,10 +67,10 @@ export function useNear(latest: [number, number] | null, ownIds: Set<string>) {
     );
   };
 
-  const reports = useMemo(() => (all ? openAround(all, lat, lng, ownIds) : null), [all, lat, lng, ownIds]);
+  const reports = useMemo(() => (ready && all ? openAround(all, lat, lng, ownIds) : null), [ready, all, lat, lng, ownIds]);
   return {
     reports, failed, note, located: !!here, locate,
-    around: here ? t('Within 1.5 km of where you are.') : latest ? t('Within 1.5 km of your latest report.') : t('Within 1.5 km of the city centre.'),
+    around: !ready ? '' : here ? t('Within 1.5 km of where you are.') : latest ? t('Within 1.5 km of your latest report.') : t('Within 1.5 km of the city centre.'),
     retry: () => setAttempt(n => n + 1),
     change: (next: PublicTicket) => setAll(rows => rows?.map(r => (r.id === next.id ? next : r)) ?? null),
   };

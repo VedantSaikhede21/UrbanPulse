@@ -52,13 +52,6 @@ export interface PublicTicket {
   support_count?: number;
 }
 
-export interface Ward {
-  id: string;
-  name: string;
-  /** null when there are too few reports to score. */
-  uhs_score: number | null;
-}
-
 export interface CityPulse {
   wards: { name: string; uhs_score: number | null }[];
   critical_wards: number;

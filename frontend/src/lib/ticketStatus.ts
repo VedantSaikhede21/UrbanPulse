@@ -27,7 +27,7 @@ const DISPLAY: Record<string, string> = {
   reported: 'Reported',
   assigned: 'Assigned',
   in_progress: 'In progress',
-  needs_review: 'Needs review',
+  needs_review: 'Being checked',
   resolved: 'Resolved',
   verified: 'Verified',
 };
@@ -62,7 +62,7 @@ export function statusMarkSvg(status: string, late = false, size = 18): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 20 20" aria-hidden="true" style="display:block;flex:none">${ring}${fill}${tick}</svg>`;
 }
 
-/** Human label, e.g. "Needs review". Never returns an empty string. */
+/** Human label, e.g. "Being checked". Never returns an empty string. */
 export function statusLabel(status: string): string {
   return t(DISPLAY[status] ?? status ?? 'Unknown');
 }

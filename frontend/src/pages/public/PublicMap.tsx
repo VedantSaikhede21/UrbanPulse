@@ -11,7 +11,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, lastAnswer } from '../../lib/api';
-import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
+import { areaWords, avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
 import { HeatmapLayer, type HeatPoint } from '../../components/map/HeatmapLayer';
 import { BaseMap } from '../../components/map/BaseMap';
 import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
@@ -40,7 +40,7 @@ const mapReports = (all: PublicTicket[]) => all
   .slice(0, MAX_MARKERS);
 
 export const PublicMap: React.FC = () => {
-  useDocumentTitle('City map');
+  useDocumentTitle('City map', 'Every open, late and fixed street problem in Navi Mumbai on a 3D map, with a score for each area. No account needed.');
   // The map always shows the whole city, also for signed-in residents.
   const { role } = useAuth();
   const [tickets, setTickets] = useState<PublicTicket[]>(() => mapReports(lastAnswer(CITY_TICKETS_NEAR_URL) ?? []));
@@ -166,6 +166,8 @@ export const PublicMap: React.FC = () => {
   if (error && !updatedAt) return <LoadError title={t('The live map did not load')} message={error} onRetry={loadData} />;
 
   const alerts = pulse?.pulse_alerts ?? [];
+  /** Each city body once, with its numbers. */
+  const bodies = [...new Map(wards.flatMap(w => (w.civic_body ? [[w.civic_body, w.helplines] as const] : [])))];
   const picks: [string, string, number][] = [
     ['all', t('All'), tickets.length],
     ['open', t('Open'), tickets.filter(r => isOpenStatus(r.status)).length],
@@ -246,13 +248,13 @@ export const PublicMap: React.FC = () => {
       <Figures items={[
         { label: t('Open now'), value: summary?.open },
         { label: t('Fixed'), value: summary?.fixed, note: summary && t('{n} confirmed by residents', { n: summary.confirmed ?? 0 }) },
-        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(1)) : null, note: updatedAt && (cityScore === null ? t('Not enough reports yet') : t('Out of 100, higher is better')) },
+        { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(0)) : null, note: updatedAt && (cityScore === null ? t('No score yet') : t('Out of 100, higher is better')) },
         { label: t('Areas covered'), value: updatedAt ? wards.length : null },
       ]} />
 
       {wards.length > 0 && (
         <div className="grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-          <Section title={t('Area by area')} note={<>{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('Area edges are approximate, not official ward lines.')}</>}>
+          <Section title={t('Area by area')} note={<>{t('Half of the score is the share of reports that are fixed, half is the share that are not late.')} {t('An area gets a score once it has {n} reports.', { n: 5 })} {t('Area edges are approximate, not official ward lines.')}</>}>
             <ul className="border-t-[1.5px] border-sage">
               {wards.map(w => {
                 const band = uhsBand(w.uhs_score);
@@ -260,12 +262,8 @@ export const PublicMap: React.FC = () => {
                   <li key={w.id} className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-4 border-b border-line py-4">
                     <span className="font-display text-[2rem] leading-none tnum">{w.uhs_score === null ? <span className="text-sage">?</span> : w.uhs_score.toFixed(0)}</span>
                     <div>
-                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{t(band.label)}</span></p>
-                      {w.civic_body && (
-                        <p className="text-sm text-muted">
-                          {w.civic_body}. {t('Call')} {w.helplines.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`tel:${n}`} className="link">{n}</a></React.Fragment>)}
-                        </p>
-                      )}
+                      <p><strong>{w.name}</strong> <span className={band.critical ? 'marked' : 'text-muted'}>{areaWords(w)}</span></p>
+                      {w.civic_body && <p className="text-sm text-muted">{w.civic_body}</p>}
                       {w.note && <p className="text-sm text-muted">{w.note}</p>}
                     </div>
                   </li>
@@ -273,9 +271,21 @@ export const PublicMap: React.FC = () => {
               })}
             </ul>
           </Section>
+          <div className="space-y-14">
           <Section title={t('What is open most')}>
             <Bars rows={(pulse?.trending_categories ?? []).map(c => ({ label: kindName(c.category), value: c.count }))} empty={t('No open reports right now.')} />
           </Section>
+          <Section title={t('Whom to call')}>
+            <ul className="border-t-[1.5px] border-sage">
+              {bodies.map(([name, helplines]) => (
+                <li key={name} className="border-b border-line py-4">
+                  <p className="font-semibold">{name}</p>
+                  <p className="mt-2 flex flex-wrap gap-2">{helplines.map(n => <a key={n} href={`tel:${n}`} className="btn btn-sm tnum">{t('Call')} {n}</a>)}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+          </div>
         </div>
       )}
       </div>

@@ -101,7 +101,7 @@ export const DepartmentDashboard: React.FC = () => {
       <Figures items={[
         { label: 'Open', value: open },
         { label: 'Late', value: late, late: late > 0 },
-        { label: 'Repairs to check', value: tickets.filter(t => t.status === 'needs_review').length },
+        { label: 'Being checked', value: tickets.filter(t => t.status === 'needs_review').length },
         { label: 'All reports', value: tickets.length },
         { label: 'Active officers', value: officers.filter(o => o.is_active && o.role === 'officer').length },
       ]} />

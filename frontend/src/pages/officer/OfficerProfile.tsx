@@ -23,7 +23,7 @@ export const OfficerProfile: React.FC = () => {
       get<StaffTicket[]>('/api/tickets'),
     ]);
     return { me, officers, mine: tickets.filter(t => t.assigned_officer_id === me.id) };
-  });
+  }, 60_000);
 
   if (loading) return <Spinner label="Loading your record" />;
   if (!data) return <LoadError title="Your record did not load" message={error!} onRetry={reload} />;
