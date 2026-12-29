@@ -37,6 +37,12 @@ html.on-desk .app { background: none; color: theme('colors.paper'); }
 @keyframes desk-in { from { opacity: 0; transform: translateY(22px); } }
 .desk [data-away='true'] { opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 
+/* The first page. The big letters stand in 3D; this is the same line-up without it. */
+.desk-big { position: absolute; inset: 17% 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 0.2em 23vw; font-size: min(11.6vw, 23vh) !important; white-space: nowrap; }
+.desk-big span:nth-child(odd) { text-align: right; }
+.desk-big-3d { opacity: 0; pointer-events: none; }
+.desk-box { position: absolute; left: 50%; top: 8.5%; height: 81%; translate: -50%; }
+
 /* My postcards */
 .desk-top { position: absolute; z-index: 1; inset: clamp(76px, 12.4vh, 116px) var(--edge) auto; text-align: center; pointer-events: none; }
 .desk-top > * { pointer-events: auto; }
@@ -88,6 +94,13 @@ select.desk-address { appearance: none; }
   .desk-foot { font-size: 14px; }
   .desk-steps svg { width: 3.9em; }
   .desk-top { top: 124px; }
+}
+@media (max-aspect-ratio: 6/5) {
+  .desk-big { inset: 124px var(--edge) auto; display: block; white-space: normal; font-size: clamp(38px, 11vw, 84px) !important; opacity: 1; }
+  .desk-big span { display: inline; }
+  .desk-big span::after { content: ' '; }
+  .desk-box { top: 34%; height: 44%; }
+  .desk-home .desk-foot p { display: none; }
 }
 @media (max-height: 640px) { .desk-say .lead { margin: 0.6em 0 0.8em; } }
 

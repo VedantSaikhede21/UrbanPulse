@@ -118,7 +118,7 @@ export class Card extends T.Group {
   }
 }
 
-function lathe(points: [number, number][], material: T.Material): T.Mesh {
+export function lathe(points: [number, number][], material: T.Material): T.Mesh {
   // A ring is doubled where the outline has a corner, so that edges stay sharp.
   const outline: T.Vector2[] = [];
   points.forEach((q, i) => {

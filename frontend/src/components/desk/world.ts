@@ -4,6 +4,7 @@ import { light, linen, paint, palmShade } from './shade';
 import { type Curve, ease, originOf, steady, viewOf, type PlaceName, type View } from './places';
 import { type Card, stamper } from './things';
 
+interface Pointer { clientX: number; clientY: number }
 interface Tween { at: number; length: number; step: (t: number) => void; done: () => void }
 
 const BASE = 16 / 9;
@@ -14,6 +15,8 @@ export class World {
   readonly scene = new T.Scene();
   motion = true;
   time = 0;
+  /** Moves the whole picture up, in window heights, when a page scrolls. */
+  lift = 0;
   /** Called before each picture. */
   readonly ticks = new Set<() => void>();
   /** Called after the camera has its place, to line page elements up with things on the desk. */
@@ -172,7 +175,7 @@ export class World {
     const zoom = T.MathUtils.lerp(1, 0.94 / focus[2], tall);
     c.projectionMatrix.premultiply(new T.Matrix4().set(
       sx * zoom, 0, 0, -focus[0] * tall * zoom * sx,
-      0, sy * zoom, 0, -(focus[1] * sy * zoom + 0.3) * tall,
+      0, sy * zoom, 0, -(focus[1] * sy * zoom + 0.3) * tall + 2 * this.lift,
       0, 0, 1, 0,
       0, 0, 0, 1,
     ));
@@ -196,6 +199,7 @@ export class World {
     const busy = this.tweens.size > 0;
     if (busy) this.quiet = 0;
     if (!this.motion && this.quiet > 70) return; // nothing moves, so rest
+    if (window.scrollY > this.height * 1.05) return; // scrolled out of sight
     this.quiet += 1;
     this.shake = this.shake < 0.01 ? 0 : this.shake * 0.8;
     this.aim();
@@ -293,11 +297,16 @@ export class World {
   }
 
   /** The card under the pointer, if any. */
-  cardAt(e: { clientX: number; clientY: number }, cards: Card[]): Card | null {
+  cardAt(e: Pointer, cards: Card[]): Card | null {
+    const hit = this.hits(e, cards.filter(c => c.visible))[0];
+    return cards.find(c => c === hit?.object.parent) ?? null;
+  }
+
+  /** What lies under the pointer, closest first. */
+  hits(e: Pointer, things: T.Object3D[]): T.Intersection[] {
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX / this.width) * 2 - 1, 1 - (e.clientY / this.height) * 2), this.camera);
-    const hit = ray.intersectObjects(cards.filter(c => c.visible), true)[0];
-    return cards.find(c => c === hit?.object.parent) ?? null;
+    return ray.intersectObjects(things, true);
   }
 
   /** The stamp comes down on a card. `ink` draws the mark at the moment it lands; x and y are in card units (1800 by 1200). */

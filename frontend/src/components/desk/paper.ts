@@ -260,3 +260,55 @@ export function signInSide(): HTMLCanvasElement {
   postageStamp(g, 1400, 90);
   return canvas;
 }
+
+/** The words behind the letterbox, in world units: the whole sheet, and how far each word starts from the middle. The lid hides more than the body. */
+export const WORDS = { w: 10.6, h: 4.7, inner: [1.3, 1.56, 1.2, 1.25], outer: 4.86, lines: [1.72, 3.28] };
+
+/** Two lines of two words, one to each side of the box. All four have the same size. */
+export function bigWords(words: string[]): HTMLCanvasElement {
+  const px = 220;
+  const canvas = document.createElement('canvas');
+  canvas.width = WORDS.w * px;
+  canvas.height = WORDS.h * px;
+  const g = canvas.getContext('2d')!;
+  g.scale(px, px);
+  g.fillStyle = '#fff';
+  // Measured at 100 pixels, because very small type is rounded.
+  print(g, 100, 500, 'semi-expanded');
+  const size = Math.min(locale() ? 1.36 : 1.6, ...words.map((word, i) => ((WORDS.outer - WORDS.inner[i]) / g.measureText(word).width) * 100));
+  words.forEach((word, i) => {
+    g.save();
+    g.translate(WORDS.w / 2 + (i % 2 ? 1 : -1) * WORDS.inner[i], WORDS.lines[i >> 1]);
+    g.scale(size / 100, size / 100);
+    g.textAlign = i % 2 ? 'left' : 'right';
+    g.fillText(word, 0, 0);
+    g.restore();
+  });
+  return canvas;
+}
+
+/** The band under the lid of the letterbox. */
+export function bandSide(): HTMLCanvasElement {
+  const [canvas, g] = sheet(1240, 210, '#F2709C');
+  g.fillStyle = INK;
+  g.textAlign = 'center';
+  print(g, 128, 600, 'semi-expanded');
+  if ('letterSpacing' in g) g.letterSpacing = locale() ? '0px' : '14px';
+  g.fillText(t('City post').toUpperCase(), 620, 150, 1160);
+  return canvas;
+}
+
+/** The white plate on the door of the letterbox. */
+export function plateSide({ top, main, lines }: { top: string; main: string; lines: string[] }): HTMLCanvasElement {
+  const [canvas, g] = sheet(1210, 840, '#F3F6EF');
+  g.textAlign = 'center';
+  g.fillStyle = FOREST;
+  print(g, 92, 500);
+  g.fillText(top, 605, 170, 1080);
+  g.fillStyle = INK;
+  print(g, 236, 600);
+  g.fillText(main, 605, 410, 1080);
+  print(g, 78, 400);
+  lines.forEach((line, i) => g.fillText(line, 605, 550 + i * 110, 1080));
+  return canvas;
+}

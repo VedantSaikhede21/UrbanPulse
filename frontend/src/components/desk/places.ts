@@ -1,7 +1,7 @@
 /** Where each page lies on the desk, and how the camera and the sun look at it. Z points up. */
 import * as T from 'three';
 
-export type PlaceName = 'signin' | 'write' | 'row' | 'reply';
+export type PlaceName = 'home' | 'signin' | 'write' | 'row' | 'reply';
 
 export interface View {
   cam: T.Vector3;
@@ -23,6 +23,7 @@ interface Spot { at: [number, number]; cam: Three; look: Three; lens: number; su
 const FLAT = { cam: [0.62, -3.7, 10.9] as Three, look: [0.62, 0.42, 0] as Three, lens: 50, sun: [0.62, -0.55, -0.62] as Three, leaf: [0, 0] as [number, number] };
 
 const SPOTS: Record<PlaceName, Spot> = {
+  home: { at: [-18, 8], cam: [0, -9.6, 3], look: [0, 0, 1.86], lens: 39, sun: [0.52, 0.58, -0.62], power: 4.6, leaf: [0.3, 0.45], focus: [0, -0.05, 0.36] },
   signin: { ...FLAT, at: [-16, -14], focus: [0.05, -0.1, 0.8] },
   write: { ...FLAT, at: [16, -6], focus: [0.36, -0.1, 0.48] },
   reply: { ...FLAT, at: [16, 12], focus: [0.42, -0.1, 0.5] },

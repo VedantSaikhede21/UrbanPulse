@@ -17,7 +17,7 @@ import { t } from '../../lib/i18n';
 import { isOpenStatus, isOverdue, isResolvedStatus, statusDescription } from '../../lib/ticketStatus';
 import type { PublicTicket, Ticket } from '../../lib/types';
 
-type Pick = 'all' | 'open' | 'late' | 'fixed' | 'joined';
+export type Pick = 'all' | 'open' | 'late' | 'fixed' | 'joined';
 
 /** How many cards to each side of the middle one are on the desk. */
 const REACH = 3;
@@ -32,11 +32,12 @@ export const Postcards: React.FC = () => {
   useDocumentTitle('My postcards');
   const navigate = useNavigate();
   const { world, flat } = useDesk();
-  const posted = (useLocation().state as { posted?: string } | null)?.posted;
+  const from = useLocation().state as { posted?: string; pick?: Pick } | null;
+  const posted = from?.posted;
   const [tickets, setTickets] = useState<Ticket[] | null>(() => lastAnswer('/api/tickets') ?? null);
   const [joined, setJoined] = useState<PublicTicket[]>(() => lastAnswer('/api/me/joined') ?? []);
   const [failed, setFailed] = useState(false);
-  const [pick, setPick] = useState<Pick>('all');
+  const [pick, setPick] = useState<Pick>(from?.pick ?? 'all');
   const [search, setSearch] = useState('');
   const [current, setCurrent] = useState<string | null>(posted ?? null);
   const [turned, setTurned] = useState(false);

@@ -10,6 +10,8 @@ import type { World } from './world';
 import './desk.css';
 
 const PAGES: [path: string, place: PlaceName][] = [
+  ['/citizen', 'home'],
+  ['/citizen/dashboard', 'home'],
   ['/auth/citizen-login', 'signin'],
   ['/citizen/report', 'write'],
   ['/citizen/postcards', 'row'],
