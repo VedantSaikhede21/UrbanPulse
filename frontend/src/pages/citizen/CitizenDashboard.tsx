@@ -207,7 +207,7 @@ export const CitizenDashboard: React.FC = () => {
   const ownIds = useMemo(() => new Set(own.map(r => r.id)), [own]);
   const joinedIds = useMemo(() => new Set(joined.map(r => r.id)), [joined]);
   const latest = useMemo<[number, number] | null>(() => (pins[0] ? [pins[0].latitude, pins[0].longitude] : null), [pins[0]?.id]);
-  const near = useNear(latest, ownIds);
+  const near = useNear(latest, ownIds, tickets !== null);
   const nearCount = near.reports?.length ?? 0;
   const score = avgUhs(wards ?? []);
 
