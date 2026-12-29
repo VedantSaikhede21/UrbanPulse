@@ -45,7 +45,7 @@ export const CityAnalytics: React.FC = () => {
       <div className="grid gap-x-16 gap-y-12 lg:grid-cols-2">
         <WardLeaderboard wards={wards} />
         <div className="space-y-12">
-          <Section title="Open most right now">
+          <Section title="What is open most">
             <Bars rows={pulse.trending_categories.map(c => ({ label: c.category, value: c.count }))} empty="No open reports to rank." />
           </Section>
           <Section title="By stage"><Bars rows={statusRows(tickets)} /></Section>
