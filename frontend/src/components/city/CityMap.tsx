@@ -10,7 +10,6 @@ import { BuildingCard } from './BuildingCard';
 import { Compass, Scale } from './Instruments';
 
 export interface CityMapItem extends CityReport {
-  category: string;
   status: string;
   popup: ReactNode;
 }

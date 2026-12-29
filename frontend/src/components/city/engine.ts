@@ -1,6 +1,7 @@
 import { Map as GlMap, Marker, MercatorCoordinate, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { t } from '../../lib/i18n';
+import { drawingOf } from './kinds';
 import { AREAS, DATA, EDGES, HILLS, cityStyle, ink } from './style';
 import { townLayer, type Spot, type TownData, type TownLayer } from './town';
 
@@ -12,7 +13,9 @@ export interface CityReport {
   weight: number;
   open: boolean;
   late: boolean;
-  /** The word on its card. */
+  /** The type of problem, which picks the drawing on its mark. */
+  category: string;
+  /** The word that shows when the mouse is on the mark. */
   name: string;
   /** The resident's own photo, for their own reports. */
   photo?: string | null;
@@ -72,20 +75,23 @@ const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] 
 const inTown = (lng: number, lat: number) => lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
 const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
 
-/** A small card on a stem: the photo or the type of one report, or how many there are. */
+/** A round mark on a stem: the photo or the type of one report, or how many there are. */
 function mark(reports: CityReport[]): HTMLButtonElement {
-  const el = document.createElement('button'), card = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
+  const el = document.createElement('button'), disc = document.createElement('span'), one = reports.length === 1 ? reports[0] : null;
   el.type = 'button';
   el.className = `city-mark${one ? '' : ' many'}${reports.some(r => r.late) ? ' late' : reports.some(r => r.open) ? '' : ' fixed'}`;
   el.setAttribute('aria-label', one ? one.label : t('{n} reports here', { n: reports.length }));
-  card.textContent = one ? one.name : String(reports.length);
+  if (one) {
+    disc.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${drawingOf(one.category)}"/></svg>`;
+    el.dataset.name = one.name;
+  } else disc.textContent = String(reports.length);
   if (one?.photo) {
     const picture = document.createElement('img');
     picture.alt = '';
-    picture.onload = () => { card.replaceChildren(picture); el.classList.add('photo'); };
+    picture.onload = () => { disc.replaceChildren(picture); el.classList.add('photo'); };
     picture.src = one.photo;
   }
-  el.append(card);
+  el.append(disc);
   return el;
 }
 
@@ -296,17 +302,23 @@ export class CityEngine {
     if (next === this.level) return;
     const first = !this.groups.length;
     this.level = next;
-    const reach = (next >= 15.5 ? 30 : 62) / (512 * 2 ** next / 360), sets: CityReport[][] = [];
-    for (const r of this.reports) {
-      const near = sets.find(s => { const m = middle(s); return Math.hypot(m[0] - r.lng, (m[1] - r.lat) * 1.06) < reach; });
-      if (near) near.push(r); else sets.push([r]);
+    // Closer than this and two marks would touch. The ground looks shorter once the camera leans.
+    const reach = (next > 15.5 ? 84 : 64) / (512 * 2 ** next / 360), sets = this.reports.map(r => ({ reports: [r], at: [r.lng, r.lat] as Point }));
+    // A group moves as it grows, so look again until no two touch.
+    for (let i = 0; i < sets.length; i++) {
+      const j = sets.findIndex((s, k) => k !== i && Math.hypot(s.at[0] - sets[i].at[0], (s.at[1] - sets[i].at[1]) * 1.06) < reach);
+      if (j < 0) continue;
+      const both = [...sets[i].reports, ...sets[j].reports];
+      sets[Math.min(i, j)] = { reports: both, at: middle(both) };
+      sets.splice(Math.max(i, j), 1);
+      i = -1;
     }
     const old = this.groups;
-    this.groups = sets.map(reports => {
+    this.groups = sets.map(({ reports, at }) => {
       const key = reports.map(r => `${r.id}${r.open}${r.late}${r.label}${r.lat}${r.lng}${r.photo ? 'p' : ''}`).join();
       const same = old.find(g => g.key === key);
       if (same) return { ...same, reports };
-      const el = mark(reports), at = middle(reports);
+      const el = mark(reports);
       el.addEventListener('click', e => { e.stopPropagation(); this.press(reports); });
       const marker = new Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat(at).addTo(map);
       const parent = old.find(g => reports.every(r => g.reports.some(o => o.id === r.id)));

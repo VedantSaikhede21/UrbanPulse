@@ -63,21 +63,20 @@
 .city-card > button { position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; font-size: 24px; }
 .city-hand { font-family: Kalam, cursive; font-stretch: normal; font-size: 1.12em; line-height: 1.35; }
 
-/* A report: a card on a stem that grows as the buildings do. */
-.city-mark { --w: 104px; --h: 40px; position: relative; width: var(--w); height: calc(var(--h) + max(0px, var(--up, 48px) - 44px)); padding: 0; }
+/* A report: a round mark on a stem that grows as the buildings do. */
+.city-mark { --d: 44px; position: relative; width: var(--d); height: calc(var(--d) + max(0px, var(--up, 48px) - 48px)); padding: 0; color: #f3f6ef; }
 .maplibregl-marker.city-mark { position: absolute; }
-.city-mark::before { content: ''; position: absolute; left: calc(50% - 1px); top: var(--h); bottom: 0; width: 2.5px; background: #08231a; }
-.city-mark span { position: absolute; inset: 0 0 auto; display: grid; place-items: center; height: var(--h); overflow: hidden; border: 3px solid #f6f3ea; background: #0b5a3c; color: #f3f6ef; box-shadow: 0 8px 14px -5px rgb(8 35 26 / 0.7); font: 560 15px/1 'Anek Latin', 'Anek Devanagari', sans-serif; white-space: nowrap; transition: transform 0.15s; }
+.city-mark::before { content: ''; position: absolute; left: calc(50% - 1px); top: var(--d); bottom: 0; width: 2.5px; background: #08231a; }
+.city-mark span { position: absolute; inset: 0 0 auto; display: grid; place-items: center; height: var(--d); overflow: hidden; border: 3px solid #f6f3ea; border-radius: 50%; background: #0b5a3c; box-shadow: 0 6px 12px -4px rgb(8 35 26 / 0.7); font: 600 19px/1 'Anek Latin', 'Anek Devanagari', sans-serif; transition: transform 0.15s; }
+.city-mark svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .city-mark.late span { background: #f2709c; color: #08231a; }
 .city-mark.fixed span { background: #9db79a; color: #08231a; }
 .city-mark img { width: 100%; height: 100%; object-fit: cover; }
-.city-mark.photo { --w: 126px; --h: 84px; }
-.city-mark.photo span { border-width: 5px; }
+.city-mark.many { --d: 50px; }
+.city-mark.photo { --d: 64px; }
 .city-mark:hover, .city-mark:focus-visible, .city-mark.on { z-index: 1; }
-.city-mark:hover span, .city-mark.on span { transform: scale(1.18); transform-origin: 50% 100%; }
-/* Several reports: a small pile with a number. */
-.city-mark.many { --w: 58px; --h: 42px; }
-.city-mark.many span { box-shadow: 4px 4px 0 -1px #dcd8c9, 7px 7px 0 -2px #c3c4b2, 9px 14px 16px -4px rgb(8 35 26 / 0.7); font-size: 21px; }
+.city-mark:hover span, .city-mark.on span { transform: scale(1.15); }
+.city-mark[data-name]:is(:hover, :focus-visible)::after { content: attr(data-name); position: absolute; left: 50%; bottom: calc(100% + 9px); padding: 0.45em 0.7em 0.3em; border-radius: 4px; background: #f6f3ea; color: #08231a; font: 560 15px/1 'Anek Latin', 'Anek Devanagari', sans-serif; white-space: nowrap; translate: -50%; }
 .city-credits { position: absolute; z-index: 2; right: var(--edge); bottom: 7px; font-size: 12px; line-height: 1.3; color: #dce8d8; }
 
 /* The full map: only the map and its reports. The buttons leave while the mouse rests. */
