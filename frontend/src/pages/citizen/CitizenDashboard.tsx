@@ -1,324 +1,309 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker } from 'react-leaflet';
+import { MapContainer, Marker, TileLayer } from 'react-leaflet';
 import { latLngBounds } from 'leaflet';
-import { ArrowRight, Search } from 'lucide-react';
-import { AskFixed, needsAnswer } from '../../components/app/AskFixed';
+import { needsAnswer } from '../../components/app/AskFixed';
 import { NearYou, useNear } from '../../components/app/NearYou';
-import { Scene } from '../../components/app/Scene';
-import { Steps } from '../../components/app/Steps';
-import { KINDS, kindName } from '../../components/app/kinds';
-import { EmptyState } from '../../components/ui/EmptyState';
-import { LoadError } from '../../components/ui/kit';
+import { headline, markOf, pictureOf, pictureSide, reportName } from '../../components/app/cards';
+import { kindName } from '../../components/app/kinds';
+import { MotionButton, useDesk } from '../../components/desk/Desk';
+import { Letterbox, Letters } from '../../components/desk/box';
+import { WORDS, bandSide, bigWords, plateSide } from '../../components/desk/paper';
+import { easeOut, turn } from '../../components/desk/places';
+import { Card } from '../../components/desk/things';
 import { statusPin } from '../../components/map/pins';
+import { LoadError } from '../../components/ui/kit';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { apiFetch, lastAnswer } from '../../lib/api';
-import { t } from '../../lib/i18n';
+import { locale, t } from '../../lib/i18n';
 import { mapTileAttribution, mapTileClassName, mapTileUrl } from '../../lib/mapTiles';
-import { deadlineFlag, isOpenStatus, isOverdue, isResolvedStatus, statusDescription, statusLabel } from '../../lib/ticketStatus';
-import { dueWords, lateWords, timeAgo } from '../../lib/time';
+import { deadlineFlag, isOpenStatus, isOverdue, statusDescription, statusLabel } from '../../lib/ticketStatus';
 import type { PublicTicket, Ticket } from '../../lib/types';
 import { avgUhs, uhsBand, type WardHealthRow } from '../../lib/uhs';
+import type { Pick } from './Postcards';
 
-type ReportFilter = 'all' | 'open' | 'resolved';
+/** Where the card peeps out of the slot, and how far it slides. */
+const SLOT = [-0.02, -1.13, 2.24] as const;
+const PEEP = turn(50, 0, -3);
 
-/** How many reports are listed before the "show all" control. */
-const REPORT_PAGE_SIZE = 9;
+interface News { words: string; line: string; report?: Ticket }
 
-/** The open report to show large: work in progress first, then the nearest deadline. */
-function nextUp(tickets: Ticket[]): Ticket | undefined {
-  const rank = (x: Ticket) => (x.status === 'in_progress' ? 0 : x.status === 'assigned' ? 1 : 2);
-  return tickets
-    .filter(x => isOpenStatus(x.status) && !needsAnswer(x) && !x.is_duplicate)
-    .sort((a, b) => rank(a) - rank(b) || (a.expected_resolution_at ?? '9').localeCompare(b.expected_resolution_at ?? '9'))[0];
+/** The one thing worth saying in big letters. The four parts stand around the letterbox, two on each line. */
+function newsOf(tickets: Ticket[]): News {
+  const own = tickets.filter(r => !r.is_duplicate);
+  const ask = own.find(needsAnswer);
+  if (ask) return { words: t('You / have / a / reply'), line: t('The crew says it is fixed. Is it?'), report: ask };
+  const open = own.filter(r => isOpenStatus(r.status)).sort((a, b) => (a.expected_resolution_at ?? '9').localeCompare(b.expected_resolution_at ?? '9'));
+  const late = open.find(r => isOverdue(r));
+  if (late) return { words: t('This / one / is / late'), line: `${reportName(late)}. ${headline(late)}.`, report: late };
+  const moving = open.find(r => r.status !== 'reported');
+  if (moving) return { words: t('Help / is on / the / way'), line: `${reportName(moving)}. ${headline(moving)}.`, report: moving };
+  if (open[0]) return { words: t('We / have / your / card'), line: t('Next we pass it on to the right team.'), report: open[0] };
+  if (own[0]) return { words: t('All / of it / is / fixed'), line: t('See something else? Write to us again.'), report: own[0] };
+  return { words: t('Write / to / your / city'), line: t('See something broken? Take a photo and write to your city.') };
 }
 
-const deadlineWords = (ticket: Ticket): string =>
-  needsAnswer(ticket) ? t('Repaired. Please check.')
-    : isResolvedStatus(ticket.status) ? (ticket.resident_verdict === 'fixed' ? t('Fixed, confirmed by you') : t('Fixed'))
-    : !ticket.expected_resolution_at ? statusLabel(ticket.status)
-    : isOverdue(ticket) ? lateWords(ticket.expected_resolution_at) : dueWords(ticket.expected_resolution_at);
-
-/** Five moments on one street. The one pointed at grows and starts to move. */
-const Kinds: React.FC = () => {
-  const [at, setAt] = useState(0);
-  return (
-    <nav aria-label={t('What needs fixing?')} className="grid grid-cols-2 gap-3 md:flex md:gap-4">
-      {KINDS.map((kind, i) => (
-        <Link
-          key={kind.id} to={`/citizen/report?kind=${kind.id}`} title={t(kind.examples)}
-          onMouseEnter={() => setAt(i)} onFocus={() => setAt(i)}
-          style={{ flexGrow: i === at ? 1.45 : 1 }}
-          className="moves group relative h-[250px] min-w-0 basis-0 overflow-hidden rounded-[36px] transition-[flex-grow] duration-500 ease-out focus-visible:!rounded-[36px] md:h-[310px]"
-        >
-          <Scene category={kind.category} className="absolute inset-0 h-full w-full" />
-          <span className="absolute inset-x-6 bottom-5 flex items-center justify-between text-white">
-            <span className="text-[1.6rem] font-bold leading-none tracking-tight">{t(kind.name)}</span>
-            <span aria-hidden="true" className={`grid h-11 w-11 place-items-center rounded-full bg-pink text-ink transition-all duration-300 ${i === at ? 'opacity-100' : 'scale-50 opacity-0'}`}><ArrowRight size={22} strokeWidth={2.6} /></span>
-          </span>
-        </Link>
-      ))}
-    </nav>
-  );
-};
-
-/** The one report that moves next, large enough to read across a room. */
-const Now: React.FC<{ ticket: Ticket }> = ({ ticket }) => (
-  <Link to={`/citizen/report/${ticket.id}`} className="moves on-forest group flex overflow-hidden rounded-[36px] bg-forest text-white focus-visible:!rounded-[36px]">
-    <div className="flex min-w-0 flex-1 flex-col justify-between gap-6 p-7">
-      <p className="flex items-center gap-2.5 text-lg font-semibold">
-        <span aria-hidden="true" className="h-3 w-3 rounded-full bg-petal ring-[6px] ring-petal/25" />{statusDescription(ticket.status)}
-      </p>
-      <div>
-        <h2 className="text-balance text-[clamp(2.2rem,3.1vw,3.1rem)] !leading-[.95]">{deadlineWords(ticket)}</h2>
-        <p className="mt-2.5 truncate text-lg text-white/85">{kindName(ticket.category)}{ticket.description && `: ${ticket.description}`}</p>
-      </div>
-      <Steps status={ticket.status} onForest />
-    </div>
-    <Scene category={ticket.category} className="hidden w-[30%] self-stretch md:block" />
-  </Link>
-);
+/** The plate on the door: the next deadline the city has to keep, else how the city is doing. */
+function plateOf(tickets: Ticket[], wards: WardHealthRow[]): Parameters<typeof plateSide>[0] {
+  const next = tickets
+    .filter(r => isOpenStatus(r.status) && !needsAnswer(r) && !r.is_duplicate && r.expected_resolution_at && !isOverdue(r))
+    .sort((a, b) => a.expected_resolution_at!.localeCompare(b.expected_resolution_at!))[0];
+  if (next) {
+    const at = new Date(next.expected_resolution_at!);
+    return {
+      top: t('Next repair by'),
+      main: at.toLocaleTimeString(locale() ?? 'en-US', { hour: 'numeric', minute: '2-digit' }),
+      lines: [at.toLocaleDateString(locale() ?? 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), kindName(next.category)],
+    };
+  }
+  const score = avgUhs(wards);
+  return { top: t('The city today'), main: score === null ? '?' : `${score.toFixed(0)} / 100`, lines: [t(uhsBand(score).label)] };
+}
 
 const HOW: [string, string][] = [
-  ['Tap what is broken', 'Add a photo if you have one.'],
-  ['Pin the spot', 'The right team and a deadline are set for you.'],
+  ['Take a photo', 'It becomes the front of your postcard.'],
+  ['Say what is wrong', 'In your own words, on the back. The right team is found for you.'],
   ['Say if it is really fixed', 'A no opens it again.'],
 ];
 
-const First: React.FC = () => (
-  <section className="on-forest rounded-[36px] bg-forest p-8 text-white">
-    <h2 className="text-[2.4rem]">{t('Your first report takes a minute')}</h2>
-    <ol className="mt-7 grid gap-6 sm:grid-cols-3">
-      {HOW.map(([title, detail], i) => (
-        <li key={title}>
-          <span aria-hidden="true" className="grid h-11 w-11 place-items-center rounded-full bg-petal text-xl font-bold text-ink">{i + 1}</span>
-          <h3 className="mt-3 text-xl">{t(title)}</h3><p className="mt-1 text-white/85">{t(detail)}</p>
-        </li>
-      ))}
-    </ol>
-  </section>
-);
-
-const AllDone: React.FC = () => (
-  <section className="flex flex-col justify-center rounded-[36px] bg-forest p-8 text-white">
-    <h2 className="text-[3rem]">{t('Nothing is waiting')}</h2>
-    <p className="mt-3 text-lg text-white/85">{t('Every report you sent has been worked on. See something else? Tap it above.')}</p>
-  </section>
-);
-
-const Score: React.FC<{ wards: WardHealthRow[] }> = ({ wards }) => {
-  const score = avgUhs(wards);
-  return (
-    <Link to="/citizen/ward-health" className="group flex flex-col justify-between rounded-[36px] bg-leaf p-7 focus-visible:!rounded-[36px]">
-      <h2 className="text-[1.6rem]">{t('The city today')}</h2>
-      <p className="font-display text-[5.5rem] leading-none tnum">{score === null ? '?' : score.toFixed(0)}<span className="text-2xl text-muted"> / 100</span></p>
-      <p className="flex items-center justify-between text-lg font-semibold">{t(uhsBand(score).label)}<ArrowRight size={22} aria-hidden="true" className="transition-transform group-hover:translate-x-1" /></p>
-    </Link>
-  );
-};
-
-const ReportCard: React.FC<{ ticket: Ticket }> = ({ ticket }) => {
-  const photo = ticket.original_media_url && !/\.(mp4|mov|webm)(\?|$)/i.test(ticket.original_media_url) ? ticket.original_media_url : null;
-  const [noPhoto, setNoPhoto] = useState(!photo);
-  const late = !!deadlineFlag(ticket);
-  return (
-    <li>
-      <Link to={`/citizen/report/${ticket.id}`} className="moves group block h-full overflow-hidden rounded-[32px] bg-leaf transition-colors hover:bg-[#dbe7d5] focus-visible:!rounded-[32px]">
-        <div className="relative aspect-[440/232]">
-          <Scene category={ticket.category} wide className="h-full w-full" />
-          {!noPhoto && <img src={photo!} alt="" loading="lazy" onError={() => setNoPhoto(true)} className="absolute bottom-3 right-3 h-20 w-20 rounded-[20px] border-4 border-white object-cover" />}
-          {(late || needsAnswer(ticket)) && <span className="absolute left-4 top-4 flex items-center gap-2 rounded-full bg-white px-3.5 py-1 text-base font-bold"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-pink" />{needsAnswer(ticket) ? t('Is it fixed?') : t('Late')}</span>}
-        </div>
-        <div className="p-6">
-          <h3 className="text-2xl">{deadlineWords(ticket)}</h3>
-          <p className="mb-4 mt-1.5 line-clamp-2 min-h-[3em] text-muted">{kindName(ticket.category)}{ticket.description && `: ${ticket.description}`}</p>
-          <Steps status={ticket.status} words={false} />
-          <p className="mt-2.5 flex justify-between gap-3 text-sm text-muted">
-            <span className="font-semibold text-ink">{statusLabel(ticket.status)}</span><span>{t('Sent {when}', { when: timeAgo(ticket.created_at) || t('today') })}</span>
-          </p>
-        </div>
-      </Link>
-    </li>
-  );
-};
-
+/** The first page: a letterbox in front of the news, and the neighbourhood below. */
 export const CitizenDashboard: React.FC = () => {
   useDocumentTitle('Home');
   const navigate = useNavigate();
-  const [tickets, setTickets] = useState<Ticket[]>(() => lastAnswer('/api/tickets') ?? []);
+  const { world, flat } = useDesk();
+  const [tickets, setTickets] = useState<Ticket[] | null>(() => lastAnswer('/api/tickets') ?? null);
   const [joined, setJoined] = useState<PublicTicket[]>(() => lastAnswer('/api/me/joined') ?? []);
   const [wards, setWards] = useState<WardHealthRow[]>(() => lastAnswer('/api/analytics/wards') ?? []);
-  const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(() => !lastAnswer('/api/tickets'));
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ReportFilter>('all');
-  const [showAll, setShowAll] = useState(false);
 
-  // `quiet` refreshes leave what is on screen alone if they fail.
-  const loadTickets = (quiet = false) => {
-    if (!quiet) {
-      setLoading(true);
-      setError(null);
-    }
+  const load = useCallback(() => {
     apiFetch('/api/tickets')
-      .then(res => {
-        if (!res.ok) throw new Error(`Failed to load tickets (${res.status})`);
-        return res.json();
-      })
-      .then(ticketData => {
-        setTickets(ticketData);
-        setError(null);
-        setLoading(false);
-      })
-      .catch(err => {
-        if (quiet) return;
-        // Never show a raw status code or network string to a resident.
-        setError(
-          err instanceof Error && /401|403/.test(err.message)
-            ? t('Your session has expired. Sign in again to see your reports.')
-            : t("We couldn't load your reports. Check your connection and try again.")
-        );
-        setLoading(false);
-      });
-    // These two are extra: the reports show even if they fail.
+      .then(res => { if (!res.ok) throw new Error(String(res.status)); return res.json(); })
+      .then(rows => { setTickets(rows); setError(null); })
+      .catch(err => setError(/401|403/.test(err.message)
+        ? t('Your session has expired. Sign in again to see your reports.')
+        : t("We couldn't load your reports. Check your connection and try again.")));
+    // These two are extra: the page works without them.
     apiFetch('/api/analytics/wards').then(res => (res.ok ? res.json() : [])).then(setWards).catch(() => {});
     apiFetch('/api/me/joined').then(res => (res.ok ? res.json() : [])).then(setJoined).catch(() => {});
-  };
+  }, []);
+  useEffect(load, [load]);
+  useAutoRefresh(load, 30000);
+
+  const own = useMemo(() => tickets ?? [], [tickets]);
+  const news = useMemo(() => (tickets ? newsOf(tickets) : null), [tickets]);
+  const plate = plateOf(own, wards);
+  const report = news?.report;
+  const ask = !!report && needsAnswer(report);
+  const path = report && `/citizen/report/${report.id}`;
+
+  /* ---------- the letterbox ---------- */
+
+  const [things, setThings] = useState<{ box: Letterbox; letters: Letters; card: Card } | null>(null);
+  const slide = useRef(1); // 0 inside the box, 1 peeping out, 2 taken out
+  const lay = useCallback(() => {
+    if (!things) return;
+    const out = slide.current - 1;
+    things.card.position.set(SLOT[0], SLOT[1] - (out > 0 ? out * 0.7 : out * 0.62), SLOT[2] - (out > 0 ? out * 0.75 : out * -0.1));
+  }, [things]);
 
   useEffect(() => {
-    loadTickets(!!lastAnswer('/api/tickets'));
-  }, []);
+    if (!world) return;
+    const place = world.stage('home');
+    const box = new Letterbox(bandSide());
+    const letters = new Letters(WORDS.w, WORDS.h);
+    letters.position.set(0, 1.65, WORDS.h / 2 - 0.36);
+    const card = new Card(null, null, 0.45, 0.06);
+    card.quaternion.copy(PEEP);
+    card.visible = false;
+    place.add(box, letters, card);
+    setThings({ box, letters, card });
+    world.go('home');
+    return () => { setThings(null); world.lift = 0; };
+  }, [world]);
 
-  useAutoRefresh(() => loadTickets(!error), 30000);
+  // The letters come up from behind the box when the news is there.
+  const rise = useRef(0);
+  const words = news?.words;
+  useEffect(() => {
+    if (!world || !things || !words) return;
+    things.letters.say(bigWords(words.split(' / ')));
+    rise.current = 0;
+    world.tween(1.5, k => { rise.current = k; }, easeOut);
+  }, [world, things, words]);
 
-  const total = tickets.length;
-  const filters: { id: ReportFilter; label: string; count: number }[] = [
-    { id: 'all', label: t('All'), count: total },
-    { id: 'open', label: t('Open'), count: tickets.filter(x => isOpenStatus(x.status)).length },
-    { id: 'resolved', label: t('Fixed'), count: tickets.filter(x => isResolvedStatus(x.status)).length },
-  ];
+  const plateKey = JSON.stringify(plate);
+  useEffect(() => {
+    things?.box.say(plateSide(JSON.parse(plateKey)));
+    world?.wake();
+  }, [world, things, plateKey]);
 
-  const matching = useMemo(() => {
-    const words = search.trim().toLowerCase();
-    return tickets.filter(x =>
-      (filter === 'all' || (filter === 'open' ? isOpenStatus(x.status) : isResolvedStatus(x.status)))
-      && (!words || `${x.category} ${kindName(x.category)} ${x.description ?? ''} ${statusLabel(x.status)} ${x.id}`.toLowerCase().includes(words))
-    );
-  }, [tickets, filter, search]);
-  const visible = showAll ? matching : matching.slice(0, REPORT_PAGE_SIZE);
+  const cardKey = report && `${report.id}|${report.status}|${report.updated_at}`;
+  useEffect(() => {
+    if (!world || !things) return;
+    if (!report) { things.card.visible = false; world.wake(); return; }
+    let gone = false;
+    pictureSide(report, (ask && report.closure_media_url) || pictureOf(report), markOf(report)).then(drawing => {
+      if (gone) return;
+      things.card.show(drawing);
+      things.card.visible = true;
+      world.tween(1.1, k => { slide.current = k; lay(); }, easeOut);
+    });
+    return () => { gone = true; };
+  }, [world, things, cardKey]);
 
-  const pins = useMemo(() => tickets.filter(x => Number.isFinite(x.latitude) && Number.isFinite(x.longitude)), [tickets]);
-  const ownIds = useMemo(() => new Set(tickets.map(x => x.id)), [tickets]);
-  const joinedIds = useMemo(() => new Set(joined.map(x => x.id)), [joined]);
+  // Three depths: the page scrolls, the box follows more slowly, and the letters behind it more slowly still.
+  // Sideways they answer the pointer, the letters against the box.
+  useEffect(() => {
+    if (!world || !things) return;
+    const { letters, card } = things;
+    const aim = { x: 0 };
+    let x = 0;
+    const point = (e: PointerEvent) => {
+      aim.x = (e.clientX / window.innerWidth) * 2 - 1;
+      const over = (e.target as Element).closest('.desk') && !(e.target as Element).closest('a, button') && world.hits(e, [card, things.box]).length > 0;
+      document.documentElement.style.cursor = over ? 'pointer' : '';
+    };
+    const tick = () => {
+      const down = world.motion ? Math.min(1, window.scrollY / window.innerHeight) : 0;
+      x = world.motion ? x + (aim.x - x) * 0.07 : 0;
+      world.lift = down * 0.62;
+      letters.visible = !!letters.material.map && window.innerWidth > window.innerHeight * 1.2; // desk.css shows them above the box instead
+      letters.position.x = -0.16 * x;
+      letters.position.z = WORDS.h / 2 - 0.36 - 3.4 * (1 - rise.current) - 1.9 * down;
+    };
+    const rest = () => world.wake();
+    world.ticks.add(tick);
+    window.addEventListener('pointermove', point);
+    window.addEventListener('scroll', rest, { passive: true });
+    return () => {
+      world.ticks.delete(tick);
+      window.removeEventListener('pointermove', point);
+      window.removeEventListener('scroll', rest);
+      document.documentElement.style.cursor = '';
+    };
+  }, [world, things]);
+
+  /** Takes the card out of the slot, then opens it. */
+  const open = async (to: string) => {
+    if (world && things?.card.visible) await world.tween(0.55, k => { slide.current = 1 + k; lay(); });
+    navigate(to);
+  };
+  const press = (e: React.MouseEvent) => {
+    if (!world || !things || (e.target as Element).closest('a, button')) return;
+    if (world.hits(e, [things.card, things.box]).length) { if (path) open(path); else navigate('/citizen/report'); }
+  };
+  const openLink = (to: string) => (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    open(to);
+  };
+
+  /* ---------- the neighbourhood ---------- */
+
+  const pins = useMemo(() => own.filter(r => Number.isFinite(r.latitude) && Number.isFinite(r.longitude)), [own]);
+  const ownIds = useMemo(() => new Set(own.map(r => r.id)), [own]);
+  const joinedIds = useMemo(() => new Set(joined.map(r => r.id)), [joined]);
   const latest = useMemo<[number, number] | null>(() => (pins[0] ? [pins[0].latitude, pins[0].longitude] : null), [pins[0]?.id]);
   const near = useNear(latest, ownIds);
+  const nearCount = near.reports?.length ?? 0;
+  const score = avgUhs(wards);
 
-  if (error) return <LoadError title={t('Your reports did not load')} message={error} onRetry={() => loadTickets()} />;
+  if (error && !tickets) {
+    return <div className="desk"><div className="relative z-[1] pt-24"><LoadError title={t('Your reports did not load')} message={error} onRetry={load} /></div></div>;
+  }
 
-  const now = nextUp(tickets);
-  const ask = tickets.find(needsAnswer);
-  const nearCount = near.reports?.length;
+  const parts = words?.split(' / ') ?? [];
+  const counts: [Pick, number, string][] = [
+    ['open', own.filter(r => isOpenStatus(r.status) && !needsAnswer(r) && !isOverdue(r)).length, '{n} on the way'],
+    ['late', own.filter(r => isOverdue(r)).length, '{n} late'],
+  ];
 
   return (
-    <div className="mx-auto max-w-[1480px] space-y-4 px-4 pb-20 pt-7 md:px-8">
-      <header className="pb-3">
-        <h1 className="text-[clamp(2.6rem,4.2vw,3.9rem)]">{t('What needs fixing?')}</h1>
-        <p className="mt-1 text-xl text-muted">{t('Tap it. A photo and a pin, and it is on its way.')}</p>
-      </header>
-      <Kinds />
+    <>
+      <div className="desk desk-home" onClick={press}>
+        {/* Seen in 3D behind the box. In tall windows, and without 3D, these are the letters. */}
+        <h1 className={flat ? 'desk-big' : 'desk-big desk-big-3d'} aria-label={parts.join(' ')}>
+          {parts.map((part, i) => <span key={i} aria-hidden="true">{part}</span>)}
+        </h1>
+        {flat && <img src="/app/v2/letterbox.webp" alt="" className="desk-box" />}
+        {!tickets && <p role="status" className="sr-only">{t('Loading your reports')}</p>}
 
-      {loading ? (
-        <div role="status" aria-label={t('Loading your reports')} className="skeleton h-[340px] !rounded-[36px]" />
-      ) : (
-        <div className="grid gap-4 lg:min-h-[340px] lg:grid-cols-[1.75fr_1fr_1fr]">
-          {now ? <Now ticket={now} /> : total === 0 ? <First /> : <AllDone />}
-          {ask ? <AskFixed key={ask.id} ticket={ask} onDone={next => { setTickets(rows => rows.map(r => (r.id === next.id ? { ...r, ...next } : r))); loadTickets(true); }} /> : <Score wards={wards} />}
-          <a href="#near" className="group relative min-h-[260px] overflow-hidden rounded-[36px] bg-sage/40 focus-visible:!rounded-[36px]">
-            <img src="/app/v1/map.webp" alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105" />
-            <span className="absolute inset-x-3.5 bottom-3.5 rounded-[26px] bg-white px-5 py-4">
-              <strong className="block text-[1.6rem] font-bold leading-none">{nearCount === undefined ? t('Open near you') : nearCount === 0 ? t('All clear near you') : t('{n} open near you', { n: nearCount })}</strong>
-              <span className="mt-1 block text-muted">{t('Is one of them yours too?')}</span>
-            </span>
-          </a>
-        </div>
-      )}
-
-      {total > 0 && (
-        <section aria-label={t('Your reports')} className="!mt-14">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-            <h2 className="text-[2.2rem]">{t('Your reports')}</h2>
-            <div className="flex flex-wrap gap-3">
-              <div role="group" aria-label={t('Filter reports')} className="segmented">
-                {filters.map(f => (
-                  <button key={f.id} type="button" onClick={() => setFilter(f.id)} aria-pressed={filter === f.id}>
-                    {f.label} <span className="tnum">{f.count}</span>
-                  </button>
-                ))}
+        {news && (
+          <div className="desk-foot desk-in">
+            <div className="md:max-w-[33vw]">
+              <p className="mb-[0.9em] max-w-[19em] leading-snug">{news.line}</p>
+              <div className="desk-acts">
+                {ask
+                  ? <Link to={path!} onClick={openLink(path!)} className="desk-go">{t('Read the reply')}</Link>
+                  : <Link to="/citizen/report" className="desk-go">{t('Write to your city')}</Link>}
+                {ask ? <Link to="/citizen/report" className="desk-link">{t('Write to your city')}</Link> : path && <Link to={path} onClick={openLink(path)} className="desk-link">{t('Open it')}</Link>}
               </div>
-              <label className="relative">
-                <span className="sr-only">{t('Search your reports')}</span>
-                <Search size={19} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
-                <input type="search" data-search-input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Search your reports')} className="field !w-64 !pl-11" />
-              </label>
             </div>
+            <span className="desk-end flex flex-wrap justify-end gap-x-[1.3em] md:max-w-[34vw]">
+              {counts.map(([pick, n, label]) => n > 0 && <Link key={pick} to="/citizen/postcards" state={{ pick }} className="desk-link">{t(label, { n })}</Link>)}
+              <a href="#near" className="desk-link">{nearCount ? t('{n} open near you', { n: nearCount }) : t('Open near you')}</a>
+              <MotionButton />
+            </span>
           </div>
-          {visible.length > 0 ? (
-            <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map(ticket => <ReportCard key={ticket.id} ticket={ticket} />)}</ul>
-          ) : search.trim() ? (
-            <EmptyState
-              title={t('No matching reports')} message={t('Nothing in this list matches “{words}”.', { words: search.trim() })}
-              action={{ label: t('Clear the search'), onClick: () => setSearch(''), variant: 'secondary' }}
-            />
-          ) : (
-            <EmptyState
-              title={filter === 'open' ? t('Nothing is open') : t('Nothing is fixed yet')}
-              message={filter === 'open' ? t('Every report you sent has been fixed.') : t('Reports appear here once they are marked as fixed.')}
-              action={filter === 'open' ? { label: t('See all reports'), onClick: () => setFilter('all'), variant: 'secondary' } : undefined}
-            />
+        )}
+      </div>
+
+      <div className="desk-sheet">
+        <div className="mx-auto max-w-[1480px] space-y-24 px-[clamp(20px,3.5vw,56px)] pb-24 pt-20 text-lg">
+          {tickets?.length === 0 && (
+            <ol aria-label={t('How it works')} className="grid gap-10 md:grid-cols-3">
+              {HOW.map(([title, detail]) => <li key={title}><h2 className="text-[2rem]">{t(title)}</h2><p className="mt-2 max-w-[24em] text-muted">{t(detail)}</p></li>)}
+            </ol>
           )}
-          {matching.length > visible.length && <button type="button" onClick={() => setShowAll(true)} className="btn mt-5">{t('Show all {n} reports', { n: matching.length })}</button>}
-        </section>
-      )}
 
-      {joined.length > 0 && (
-        <section aria-label={t('You joined')} className="!mt-14">
-          <h2 className="mb-5 text-[2.2rem]">{t('You joined')}</h2>
-          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {joined.map(r => (
-              <li key={r.id}>
-                <Link to={`/r/${r.id}`} className="moves tile flex items-center gap-4 !p-4 transition-colors hover:bg-[#dbe7d5]">
-                  <Scene category={r.category} close className="h-20 w-20 shrink-0 rounded-[22px]" />
-                  <span className="min-w-0"><strong className="block text-xl font-bold leading-tight">{kindName(r.category)}</strong><span className="text-muted">{statusDescription(r.status)}</span></span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+          <NearYou near={near} joinedIds={joinedIds} onJoin={(next, isIn) => setJoined(rows => (isIn ? [next, ...rows] : rows.filter(r => r.id !== next.id)))} />
 
-      <div className="!mt-14"><NearYou near={near} joinedIds={joinedIds} onJoin={(next, isIn) => setJoined(rows => (isIn ? [next, ...rows] : rows.filter(r => r.id !== next.id)))} /></div>
-
-      {pins.length > 0 && (
-        <section aria-label={t('Your reports on the map')} className="!mt-14">
-          <h2 className="mb-5 text-[2.2rem]">{t('Your reports on the map')}</h2>
-          <div className="isolate h-80 overflow-hidden rounded-[36px]">
-            <MapContainer key={pins.length} bounds={latLngBounds(pins.map(x => [x.latitude, x.longitude])).pad(0.2)} boundsOptions={{ maxZoom: 14 }} className="h-full w-full" scrollWheelZoom={false}>
-              <TileLayer attribution={mapTileAttribution} url={mapTileUrl} className={mapTileClassName} />
-              {pins.map(x => (
-                <Marker
-                  key={x.id} position={[x.latitude, x.longitude]} icon={statusPin(x.status, !!deadlineFlag(x))}
-                  title={`${kindName(x.category)}, ${statusLabel(x.status)}`} alt={`${kindName(x.category)}, ${statusLabel(x.status)}`}
-                  eventHandlers={{
-                    click: () => navigate(`/citizen/report/${x.id}`),
-                    keypress: e => { if (e.originalEvent.key === 'Enter') navigate(`/citizen/report/${x.id}`); },
-                  }}
-                />
-              ))}
-            </MapContainer>
+          <div className="grid items-start gap-x-16 gap-y-20 lg:grid-cols-2">
+            <section aria-label={t('The city today')}>
+              <Link to="/citizen/ward-health" className="group block">
+                <h2 className="text-[clamp(2rem,3vw,3rem)]">{t('The city today')}</h2>
+                <p className="mt-3 text-[clamp(7rem,15vw,15rem)] font-medium leading-[.85] tracking-[-.04em] text-forest [font-stretch:112%]">{score === null ? '?' : score.toFixed(0)}<span className="text-[.2em] tracking-normal text-muted"> / 100</span></p>
+                <p className="mt-6"><span className="font-semibold">{t(uhsBand(score).label)}.</span> <span className="underline underline-offset-4 group-hover:decoration-2">{t('See every area')}</span></p>
+              </Link>
+            </section>
+            {joined.length > 0 && (
+              <section aria-label={t('You joined')}>
+                <h2 className="text-[clamp(2rem,3vw,3rem)]">{t('You joined')}</h2>
+                <ul className="mt-5 border-t border-line">
+                  {joined.map(r => (
+                    <li key={r.id} className="border-b border-line">
+                      <Link to={`/r/${r.id}`} className="block py-4 hover:bg-sage/20"><strong className="block text-xl font-semibold leading-tight">{reportName(r)}</strong><span className="text-muted">{statusDescription(r.status)}</span></Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
-        </section>
-      )}
-    </div>
+
+          {pins.length > 0 && (
+            <section aria-label={t('Your reports on the map')}>
+              <h2 className="mb-6 text-[clamp(2rem,3vw,3rem)]">{t('Your reports on the map')}</h2>
+              <div className="isolate h-[52vh] min-h-80 overflow-hidden rounded-[6px]">
+                <MapContainer key={pins.length} bounds={latLngBounds(pins.map(r => [r.latitude, r.longitude])).pad(0.2)} boundsOptions={{ maxZoom: 14 }} className="h-full w-full" scrollWheelZoom={false}>
+                  <TileLayer attribution={mapTileAttribution} url={mapTileUrl} className={mapTileClassName} />
+                  {pins.map(r => (
+                    <Marker
+                      key={r.id} position={[r.latitude, r.longitude]} icon={statusPin(r.status, !!deadlineFlag(r))}
+                      title={`${reportName(r)}, ${statusLabel(r.status)}`} alt={`${reportName(r)}, ${statusLabel(r.status)}`}
+                      eventHandlers={{
+                        click: () => navigate(`/citizen/report/${r.id}`),
+                        keypress: e => { if (e.originalEvent.key === 'Enter') navigate(`/citizen/report/${r.id}`); },
+                      }}
+                    />
+                  ))}
+                </MapContainer>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </>
   );
 };

@@ -6,6 +6,7 @@ import { AuthProvider } from './context/AuthContext';
 import type { UserRole } from './lib/auth';
 import { ToastProvider } from './components/ui/Toast';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { DeskHost, placeOf } from './components/desk/Desk';
 import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
 import { pageTransition, reducedPageTransition } from './lib/motion';
 import { Spinner } from './components/ui/kit';
@@ -21,6 +22,7 @@ const CitizenLogin = lazy(() => import('./pages/auth/CitizenLogin'));
 const StaffLogin = lazy(() => import('./pages/auth/StaffLogin'));
 const CitizenDashboard = lazy(() => import('./pages/citizen/CitizenDashboard').then(m => ({ default: m.CitizenDashboard })));
 const ReportIssue = lazy(() => import('./pages/citizen/ReportIssue').then(m => ({ default: m.ReportIssue })));
+const Postcards = lazy(() => import('./pages/citizen/Postcards').then(m => ({ default: m.Postcards })));
 const ReportDetail = lazy(() => import('./pages/citizen/ReportDetail').then(m => ({ default: m.ReportDetail })));
 const ProcessingPage = lazy(() => import('./pages/citizen/ProcessingPage').then(m => ({ default: m.ProcessingPage })));
 const WardHealth = lazy(() => import('./pages/citizen/WardHealth').then(m => ({ default: m.WardHealth })));
@@ -62,6 +64,7 @@ const APP_ROUTES: [path: string, allow: UserRole[], page: React.ReactElement][] 
   ['/citizen', ['citizen'], <CitizenDashboard />],
   ['/citizen/dashboard', ['citizen'], <CitizenDashboard />],
   ['/citizen/report', ['citizen'], <ReportIssue />],
+  ['/citizen/postcards', ['citizen'], <Postcards />],
   ['/citizen/report/:id', ['citizen'], <ReportDetail />],
   ['/citizen/ward-health', ['citizen'], <WardHealth />],
   ['/citizen/profile', ['citizen'], <Profile />],
@@ -98,7 +101,7 @@ const App: React.FC = () => {
             <KeyboardShortcutsHelp />
             <ErrorBoundary>
               <Suspense fallback={fallback}>
-                <Pages />
+                <DeskHost><Pages /></DeskHost>
               </Suspense>
             </ErrorBoundary>
           </Router>
@@ -130,7 +133,8 @@ const OPEN_ROUTES: [path: string, page: React.ReactElement][] = [
 function Pages() {
   const location = useLocation();
   const { pathname } = location;
-  const transition = useReducedMotion() ? reducedPageTransition : pageTransition;
+  // Pages on the desk do not slide: the camera moves, and what lies on the cards has to stay in line with them.
+  const transition = useReducedMotion() || placeOf(pathname) ? reducedPageTransition : pageTransition;
 
   // The window keeps its scroll position between pages unless told otherwise.
   useLayoutEffect(() => { window.scrollTo(0, 0); }, [pathname]);
@@ -138,7 +142,7 @@ function Pages() {
   const page = (
     <AnimatePresence mode="wait">
       <motion.div variants={transition} initial="initial" animate="animate" exit="exit" key={pathname}>
-        <Suspense fallback={fallback}>
+        <Suspense fallback={placeOf(pathname) ? null : fallback}>
           <Routes location={location}>
             {OPEN_ROUTES.map(([path, element]) => <Route key={path} path={path} element={element} />)}
             {APP_ROUTES.map(([path, allow, element]) => (

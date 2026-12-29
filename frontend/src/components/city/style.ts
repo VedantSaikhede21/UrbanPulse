@@ -6,6 +6,7 @@ type Layer = LayerSpecification;
 
 /** Map data, cut by us from open sources. A new version gets a new folder, because browsers keep it. */
 export const DATA = '/city/v1/';
+export const CREDITS = '© OpenStreetMap contributors, Overture Maps, Google Open Buildings';
 /** Hills are drawn a little taller than they are. */
 export const HILLS = 1.35;
 /** Everything there is to see: west, south, east, north. */
@@ -48,7 +49,7 @@ export function cityStyle(ground: GeoJSON.FeatureCollection, fonts: { text: stri
   return {
     version: 8,
     sources: {
-      ground: { type: 'geojson', data: ground, tolerance: .2, attribution: '© OpenStreetMap contributors, Overture Maps, Google Open Buildings' },
+      ground: { type: 'geojson', data: ground, tolerance: .2, attribution: CREDITS },
       hills,
       shade: hills,
       heat: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },

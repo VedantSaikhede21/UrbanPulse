@@ -20,6 +20,8 @@ DEFAULT_ROUTING: dict[str, str] = {
     "Signage & Hazards": "Roads",
 }
 CATEGORIES = tuple(DEFAULT_ROUTING)
+# A report whose sender did not pick a type; the agents choose one.
+UNSORTED = "Uncategorized"
 
 
 def get_routing_map(db: Session) -> dict[str, str]:

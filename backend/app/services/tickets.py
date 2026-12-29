@@ -14,7 +14,7 @@ from app.city import CITY_NAME, is_valid_point
 from app.config import settings
 from app.db.models import Ticket, TicketSupport
 from app.services import audit, notifications
-from app.services.routing import CATEGORIES
+from app.services.routing import CATEGORIES, UNSORTED
 from app.services.sla import compute_expected_resolution
 from app.services.storage import get_storage, normalize_media_key, stored_key
 
@@ -245,7 +245,7 @@ def _refuse(message: str) -> None:
 
 
 def create_ticket(db: Session, role: str, user_id: str, body, background=None) -> dict:
-    if body.category not in CATEGORIES:
+    if body.category not in (*CATEGORIES, UNSORTED):
         _refuse(f"Please choose one of these categories: {', '.join(CATEGORIES)}.")
     if body.severity not in VALID_SEVERITIES:
         _refuse("Severity must be low, medium or high.")

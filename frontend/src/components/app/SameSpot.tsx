@@ -11,8 +11,8 @@ import { Scene } from './Scene';
 /** Close enough to be the same problem. */
 const SAME_SPOT_M = 200;
 
-/** Asked before a report is sent: has someone already told us about this one? */
-export const SameSpot = ({ category, latitude, longitude }: { category: string; latitude: number; longitude: number }) => {
+/** Asked before a report is sent: has someone already told us about this one? Without a type, every open report close by counts. */
+export const SameSpot = ({ category, latitude, longitude }: { category: string | null; latitude: number; longitude: number }) => {
   const navigate = useNavigate();
   const [found, setFound] = useState<Near[]>([]);
 
@@ -24,7 +24,7 @@ export const SameSpot = ({ category, latitude, longitude }: { category: string; 
     const timer = setTimeout(() => {
       Promise.all([apiFetch(nearPath(latitude, longitude, SAME_SPOT_M)).then(res => (res.ok ? res.json() : [])), own])
         .then(([near, mine]: [PublicTicket[], Ticket[]]) => {
-          if (!cancelled) setFound(openAround(near.filter(r => r.category === category), latitude, longitude, new Set(mine.map(m => m.id))).slice(0, 3));
+          if (!cancelled) setFound(openAround(near.filter(r => !category || r.category === category), latitude, longitude, new Set(mine.map(m => m.id))).slice(0, 3));
         })
         .catch(() => { /* a help, not a gate: the report can be sent without it */ });
     }, 400);

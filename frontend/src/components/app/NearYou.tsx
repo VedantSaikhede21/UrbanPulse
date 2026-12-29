@@ -8,7 +8,7 @@ import { t } from '../../lib/i18n';
 import { isOpenStatus, statusLabel } from '../../lib/ticketStatus';
 import type { PublicTicket } from '../../lib/types';
 import { JoinButton, supportWords } from './JoinButton';
-import { Scene } from './Scene';
+import { reportName } from './cards';
 import { kindName } from './kinds';
 
 const RADIUS_M = 1500;
@@ -82,36 +82,34 @@ export const NearYou = ({ near, joinedIds, onJoin }: {
 }) => {
   const { reports, failed } = near;
   return (
-    <section id="near" aria-label={t('Open near you')} className="scroll-mt-6">
+    <section id="near" aria-label={t('Open near you')} className="scroll-mt-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-[2.2rem]">{t('Is one of these yours too?')}</h2>
-          <p role="status" className="mt-1.5 text-lg text-muted">{near.around} {near.note}</p>
+          <h2 className="text-[clamp(2.4rem,4.4vw,4.6rem)]">{t('Is one of these yours too?')}</h2>
+          <p role="status" className="mt-3 text-muted">{near.around} {near.note}</p>
         </div>
         {!near.located && <button type="button" onClick={near.locate} className="btn"><LocateFixed size={20} aria-hidden="true" />{t('Use my location')}</button>}
       </div>
       {failed ? (
-        <p className="mt-5 text-muted">{t('Could not load nearby reports.')} <button type="button" onClick={near.retry} className="link text-ink">{t('Try again')}</button></p>
+        <p className="mt-6 text-muted">{t('Could not load nearby reports.')} <button type="button" onClick={near.retry} className="link text-ink">{t('Try again')}</button></p>
       ) : reports === null ? (
-        <div className="skeleton mt-5 h-28 !rounded-[32px]" role="status" aria-label={t('Loading nearby reports')} />
+        <div className="skeleton mt-6 h-28" role="status" aria-label={t('Loading nearby reports')} />
       ) : reports.length === 0 ? (
-        <p className="tile mt-5 text-lg">{t('No other open reports here. That is a good sign.')}</p>
+        <p className="mt-6 text-2xl">{t('No other open reports here. That is a good sign.')}</p>
       ) : (
         <>
-          <ul className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <ul className="mt-8 grid gap-x-16 border-t border-line lg:grid-cols-2">
             {reports.slice(0, 6).map(r => (
-              <li key={r.id} className="tile flex items-center gap-4 !p-4">
-                <Scene category={r.category} close className="h-20 w-20 shrink-0 rounded-[22px]" />
+              <li key={r.id} className="flex min-w-0 items-center gap-6 border-b border-line py-5">
                 <div className="min-w-0 flex-1">
-                  <Link to={`/r/${r.id}`} className="text-xl font-bold leading-tight underline-offset-4 hover:underline">{kindName(r.category)}</Link>
-                  <p className="text-muted">{awayWords(r.distance)}<span className="sr-only">, {statusLabel(r.status)}</span></p>
-                  <p className="truncate text-sm text-muted">{supportWords(r.support_count)}</p>
+                  <Link to={`/r/${r.id}`} className="block truncate text-[1.45rem] font-medium leading-tight underline-offset-4 hover:underline">{reportName(r)}</Link>
+                  <p className="mt-1 text-muted">{[kindName(r.category), awayWords(r.distance), supportWords(r.support_count)].filter(Boolean).join(', ')}<span className="sr-only">, {statusLabel(r.status)}</span></p>
                 </div>
                 <JoinButton ticket={r} joined={joinedIds.has(r.id)} onChange={(next, joined) => { near.change(next); onJoin(next, joined); }} />
               </li>
             ))}
           </ul>
-          {reports.length > 6 && <Link to="/public-map" className="link mt-4 inline-block text-lg font-bold">{t('See all {n} on the map', { n: reports.length })}</Link>}
+          {reports.length > 6 && <Link to="/public-map" className="link mt-6 inline-block font-semibold">{t('See all {n} on the map', { n: reports.length })}</Link>}
         </>
       )}
     </section>
