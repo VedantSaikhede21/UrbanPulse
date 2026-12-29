@@ -68,6 +68,8 @@ const leaps = (t: number, n: number) => {
   return (k + (Math.tanh((f - .5) * 9) / Math.tanh(4.5) + 1) / 2) / n;
 };
 const metres = (a: Point, b: Point) => Math.hypot((a[0] - b[0]) * 105200, (a[1] - b[1]) * 110650);
+/** Where the buildings are. */
+const inTown = (lng: number, lat: number) => lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
 const middle = (all: CityReport[]): Point => [all.reduce((s, r) => s + r.lng, 0) / all.length, all.reduce((s, r) => s + r.lat, 0) / all.length];
 
 /** A small card on a stem: the photo or the type of one report, or how many there are. */
@@ -114,6 +116,8 @@ export class CityEngine {
   /** Looking straight down, during a drop from the sky. */
   private above = false;
   private moving = true;
+  /** Nothing lies over the map, so it uses the whole window. */
+  private bare = false;
   private pinned: { el: HTMLElement; at: Spot } | null = null;
   private ground: GeoJSON.FeatureCollection;
   private onScreen: IntersectionObserver;
@@ -138,6 +142,13 @@ export class CityEngine {
     map.on('zoom', () => this.sort());
     map.on('move', () => this.tell());
     map.on('click', e => { events.onChoose([]); events.onBuilding(this.buildingAt(e.point.x, e.point.y, town)); });
+    map.on('dblclick', e => {
+      if (!this.bare || map.getZoom() > 15) return; // close by, it zooms one step
+      const { lng, lat } = e.lngLat;
+      e.preventDefault();
+      // Elsewhere there are only roads, which say nothing from close by.
+      void this.fly(inTown(lng, lat) ? { ...TOWN, center: [lng, lat] } : { center: [lng, lat], zoom: Math.max(14.5, map.getZoom() + 1), bearing: 0 });
+    });
     map.on('render', () => this.pin());
     map.on('error', e => { if ((e as { sourceId?: string }).sourceId === 'photo') events.onPhotoTrouble(true); else console.error(e.error); });
     map.on('data', e => { if ((e as { sourceId?: string; tile?: unknown }).sourceId === 'photo' && (e as { tile?: unknown }).tile) events.onPhotoTrouble(false); });
@@ -179,7 +190,17 @@ export class CityEngine {
   /** Words lie over the left side, so the middle of the map moves to the right. */
   private makeRoom() {
     const { clientWidth: w, clientHeight: h } = this.box;
-    this.map.setPadding(w > 900 && w > h ? { left: w * .22, right: w * .06, top: 40, bottom: 60 } : { left: 0, right: 0, top: 0, bottom: h * .35 });
+    this.map.setPadding(this.bare ? { left: 0, right: 0, top: 0, bottom: 0 } : w > 900 && w > h ? { left: w * .22, right: w * .06, top: 40, bottom: 60 } : { left: 0, right: 0, top: 0, bottom: h * .35 });
+  }
+
+  /** The map alone in the window, starting with the whole city. */
+  setBare(on: boolean) {
+    if (on === this.bare) return;
+    this.bare = on;
+    this.stop();
+    this.map.resize();
+    this.makeRoom();
+    if (on) void this.fly(CITY);
   }
 
   /** The town rises while the camera comes down to it. */
@@ -378,6 +399,8 @@ export class CityEngine {
         await phase(2300, t => ({ center: to.center, zoom: mix(high, 15, leaps(t, 3)) }));
         this.above = false;
         await phase(2000, t => ({ center: to.center, zoom: mix(15, to.zoom, smooth(t)), bearing: mix(0, b1, smooth(t)) }));
+      } else if (to.zoom > high + .1) {
+        await phase(1700, t => ({ center: to.center, zoom: mix(high, to.zoom, leaps(t, 2)) }));
       }
       this.stop();
       return true;
@@ -391,8 +414,7 @@ export class CityEngine {
     this.box.style.setProperty('--up', `${Math.round(48 + 40 * clamp((z - 15.4) / 1.2))}px`);
     if (z < 12.6) { this.events.onPlace('Navi Mumbai', 'Zoom in to see the streets'); return; }
     const near = AREAS.reduce((a, b) => (Math.hypot(b[1] - lng, b[2] - lat) < Math.hypot(a[1] - lng, a[2] - lat) ? b : a));
-    const inTown = lng > 73.046 && lng < 73.092 && lat > 19.006 && lat < 19.071;
-    if (!inTown) { this.events.onPlace(near[0], 'Only Kharghar is in 3D for now'); return; }
+    if (!inTown(lng, lat)) { this.events.onPlace(near[0], 'Only Kharghar is in 3D for now'); return; }
     if (z < POP) { this.events.onPlace('Kharghar', z < 14 ? 'Keep zooming to see each building' : 'A little closer and the buildings pop up'); return; }
     const c = map.project([lng, lat]), road = map.getLayer('road') && map.queryRenderedFeatures([[c.x - 60, c.y - 60], [c.x + 60, c.y + 60]], { layers: ['road'] }).find(f => f.properties.n);
     this.events.onPlace('Kharghar', road ? String(road.properties.n).split(' - ')[0] : 'Drag to move, right-drag to turn');

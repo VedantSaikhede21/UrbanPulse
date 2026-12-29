@@ -46,6 +46,8 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
   const [dark, setDark] = useState(isDark);
   const [photoTrouble, setPhotoTrouble] = useState(false);
   const [full, setFull] = useState(false);
+  /** In the full map the buttons leave when the mouse rests. */
+  const [resting, setResting] = useState(false);
   const seen = useRef(new Set<string>());
   const fail = useRef(onFail);
   fail.current = onFail;
@@ -92,7 +94,7 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
   useEffect(() => { engine?.setChosen(chosen); }, [engine, chosen]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setChosen([]); setBuilding(null); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setChosen([]); setBuilding(null); setFull(false); } };
     const change = () => setFull(!!document.fullscreenElement);
     document.addEventListener('keydown', key);
     document.addEventListener('fullscreenchange', change);
@@ -101,6 +103,23 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
       document.removeEventListener('fullscreenchange', change);
     };
   }, []);
+
+  useEffect(() => {
+    engine?.setBare(full);
+    if (!full) return;
+    let id = 0;
+    const wake = () => { setResting(false); clearTimeout(id); id = window.setTimeout(() => setResting(true), 3000); };
+    wake();
+    const signals = ['pointermove', 'pointerdown', 'keydown'];
+    for (const s of signals) document.addEventListener(s, wake);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      clearTimeout(id);
+      setResting(false);
+      for (const s of signals) document.removeEventListener(s, wake);
+      document.body.style.overflow = '';
+    };
+  }, [engine, full]);
 
   /** Each press goes to the closest one not seen yet. */
   const next = useCallback(async () => {
@@ -116,9 +135,18 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
   const open = items.filter(i => chosen.includes(i.id));
   const go = (to: typeof CITY) => { setChosen([]); setBuilding(null); engine?.fly(to); };
   const wide = place.title === 'Navi Mumbai';
+  const toggleFull = () => {
+    setChosen([]);
+    setBuilding(null);
+    if (full) { setFull(false); if (document.fullscreenElement) void document.exitFullscreen(); return; }
+    setFull(true);
+    // Where the browser refuses, the map still covers the page.
+    box.current?.closest('.city')?.requestFullscreen?.().catch(() => { /* stays in the window */ });
+  };
+  const fullWords = full ? t('Leave the full map') : t('Open the full map');
 
   return (
-    <>
+    <div className={full ? 'city-full' : 'contents'}>
       <div ref={box} className={`city-map ${drawn ? 'on' : ''}`} />
       <div aria-hidden="true" className="city-shade" />
       <div className="city-say">
@@ -126,7 +154,7 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
         <p>{lead}</p>
         <div className="city-acts">
           <button type="button" className="city-main" disabled={!drawn || items.length === 0} onClick={next}>{t('Next problem')}</button>
-          <button type="button" disabled={!drawn} onClick={() => go(wide ? TOWN : CITY)}>{wide ? t('Fly into Kharghar') : t('Whole city')}</button>
+          <button type="button" disabled={!drawn} onClick={toggleFull}>{fullWords}</button>
         </div>
         <p role="status" className="city-note">{drawn ? place.note && t(place.note) : t('Drawing the city')}</p>
       </div>
@@ -141,10 +169,13 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
       {photo && photoTrouble && <p role="status" className="city-trouble">{t('The satellite picture could not load. The marks are still in the right place.')}</p>}
       {engine && drawn && building && <BuildingCard key={building.at.join()} engine={engine} building={building} open={openNear(building.lat, building.lng)} canReport={canReport} onClose={() => setBuilding(null)} />}
       {engine && drawn && <Scale engine={engine} />}
-      <div className="city-tools">
+      <div className={`city-tools ${full && resting ? 'resting' : ''}`}>
         {engine && drawn && <Compass engine={engine} />}
-        <button type="button" aria-label={full ? t('Leave full screen') : t('Full screen')} title={full ? t('Leave full screen') : t('Full screen')} onClick={() => (full ? document.exitFullscreen() : box.current?.closest('.city')?.requestFullscreen?.())}>
+        <button type="button" aria-label={fullWords} title={fullWords} disabled={!drawn} onClick={toggleFull}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
+        </button>
+        <button type="button" aria-label={wide ? t('Fly into Kharghar') : t('Whole city')} title={wide ? t('Fly into Kharghar') : t('Whole city')} disabled={!drawn} onClick={() => go(wide ? TOWN : CITY)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d={wide ? 'M12 3v13M6 11l6 6 6-6M4 21h16' : 'M12 21V8M6 13l6-6 6 6M4 3h16'} /></svg>
         </button>
         <button type="button" aria-label={t('Zoom in')} disabled={!drawn} onClick={() => engine?.zoomBy(.8)}>+</button>
         <button type="button" aria-label={t('Zoom out')} disabled={!drawn} onClick={() => engine?.zoomBy(-.8)}>&minus;</button>
@@ -158,6 +189,6 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
         </span>
       </div>
       <p className="city-credits">{CREDITS}{photo && <>, <span dangerouslySetInnerHTML={{ __html: satelliteAttribution }} /></>}</p>
-    </>
+    </div>
   );
 }
