@@ -120,7 +120,8 @@ void main(){
         c = mix(c, f.y > .72 ? awning * (.65 + .5 * sunny) : shop, near * step(.05, fract(i.x / 4.2)));
         glow = max(glow, dusk * near * step(f.y, .72) * step(.35, bayx) * .8);
       }
-      glow = max(glow, dusk * win * step(.60, lit) * (office ? .55 : .85) * mix(.35, 1., near) * step(tall, 400.));
+      // From far away a window is less than a dot, so more of them are lit to be seen at all.
+      glow = max(glow, dusk * win * step(mix(.25, .60, near), lit) * (office ? .55 : .9) * step(tall, 400.));
       c *= 1. - .22 * near * smoothstep(1.6, .2, tall - h) * step(tall - h, .9);
     }
     c *= mix(.58, 1., smoothstep(0., 8., h));

@@ -29,7 +29,7 @@ type Data = [GeoJSON.FeatureCollection, TownData, Parameters<typeof townLayer>[1
 export const CITY: Place = { center: [73.052, 19.075], zoom: 10.9, bearing: 0 };
 export const TOWN: Place = { center: [73.0662, 19.0372], zoom: 16.9, bearing: -24 };
 /** What the page opens with: the town standing up, seen from the side. */
-const START: Place = { center: [73.0668, 19.0405], zoom: 16.35, bearing: -24 };
+const START: Place = { center: [73.0668, 19.0405], zoom: 17.15, bearing: -24 };
 const STREET = 16.9;
 /** Same as the layer's: from here on the buildings stand. */
 const POP = 16.1;
