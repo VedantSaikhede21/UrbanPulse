@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
-const BRAND = 'UrbanPulse AI';
+const BRAND = 'UrbanPulse';
+const HOME = 'UrbanPulse: report street problems in Navi Mumbai';
 const SITE = 'https://urban-pulse-eight.vercel.app';
 
 /** Sets a tag in the head and returns how to put it back. */
@@ -13,7 +14,7 @@ function setTag(selector: string, attribute: string, value: string, create: () =
 }
 
 /**
- * Keeps `document.title` consistent as "<Page> — UrbanPulse AI" without ever
+ * Keeps `document.title` consistent as "<Page> | UrbanPulse" without ever
  * repeating the brand, and restores the app default on unmount.
  *
  * A page that anyone can open also passes a description: search engines show
@@ -21,10 +22,10 @@ function setTag(selector: string, attribute: string, value: string, create: () =
  */
 export function useDocumentTitle(title: string, description?: string) {
   useEffect(() => {
-    const next = title.includes(BRAND) ? title : `${title} — ${BRAND}`;
+    const next = title.includes(BRAND) ? title : `${title} | ${BRAND}`;
     document.title = next;
     return () => {
-      document.title = `${BRAND} — AI-Powered Civic Triage`;
+      document.title = HOME;
     };
   }, [title]);
 
