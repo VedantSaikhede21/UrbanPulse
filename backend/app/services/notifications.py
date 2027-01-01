@@ -36,10 +36,10 @@ logger = structlog.get_logger(__name__)
 # Keep the message map from the previous implementation so the
 # text shown to the citizen is unchanged across the migration.
 STATUS_MESSAGES = {
-    "reported": "Your report was received and is being triaged by AI.",
+    "reported": "We have your report and are sorting it now.",
     "assigned": "Your report has been assigned to the {dept} department.",
     "in_progress": "An officer has started work on your report.",
-    "resolved": "Your report has been marked resolved — please confirm.",
+    "resolved": "Your report is marked as fixed. We are checking the repair.",
     "verified": "The repair was checked. Is it really fixed? Open the report and tell us.",
     "needs_review": "The repair photo needs a manual check before your report is closed.",
     "escalated": "Your report passed its deadline and was escalated to the {dept} department.",

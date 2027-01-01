@@ -5,7 +5,7 @@ import { latLng } from 'leaflet';
 import { SameSpot } from '../../components/app/SameSpot';
 import { addressLines } from '../../components/app/cards';
 import { KINDS, UNSORTED, guessKind, kindOf } from '../../components/app/kinds';
-import { MotionButton, OnCard, useDesk } from '../../components/desk/Desk';
+import { OnCard, useDesk } from '../../components/desk/Desk';
 import { blankSide, handSize, loadPicture, photoSide, wordSide, writtenSide } from '../../components/desk/paper';
 import { ease, turn } from '../../components/desk/places';
 import { Card, pen } from '../../components/desk/things';
@@ -369,7 +369,6 @@ export const ReportIssue: React.FC = () => {
         )}
         {attached && !uploadProblem && <span role="status" className="py-[0.5em]">{photo ? t('Uploaded and ready.') : t('Uploading…')}</span>}
         {words.length > MAX_WORDS - 200 && <span className="tnum py-[0.5em]">{t('{n} of 2000', { n: words.length })}</span>}
-        <MotionButton />
       </div>
       {flat && !attached && <span className="sr-only">{t('Your photo is the front. Say anything on the back.')}</span>}
       <input ref={picker} type="file" accept={ACCEPT_STRING} hidden aria-label={t('Add a photo')} onChange={e => { choose(e.target.files?.[0]); e.target.value = ''; }} />

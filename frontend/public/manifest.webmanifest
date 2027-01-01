@@ -1,5 +1,5 @@
 {
-  "name": "UrbanPulse AI",
+  "name": "UrbanPulse",
   "short_name": "UrbanPulse",
   "description": "Report a street problem with one photo and follow it until it is fixed.",
   "start_url": "/",

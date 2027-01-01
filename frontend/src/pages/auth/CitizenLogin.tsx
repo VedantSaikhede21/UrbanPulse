@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import * as T from 'three';
-import { MotionButton, OnCard, useDesk } from '../../components/desk/Desk';
+import { OnCard, useDesk } from '../../components/desk/Desk';
 import { loadPicture, photoSide, signInSide } from '../../components/desk/paper';
 import { turn } from '../../components/desk/places';
 import { Card, pen } from '../../components/desk/things';
@@ -72,7 +72,6 @@ export default function CitizenLogin() {
         <Link to="/" aria-label="UrbanPulse, front page" className="mr-auto py-2 text-[1.45rem] font-semibold leading-none [font-stretch:112%]">
           UrbanPulse<span aria-hidden="true" className="ml-1 inline-block h-[0.35em] w-[0.35em] rounded-full bg-pink" />
         </Link>
-        <MotionButton />
         <nav aria-label="Who is signing in" className="flex gap-x-[clamp(14px,2.1vw,34px)]">
           <Link to="/auth/citizen-login" aria-current="page" className="pb-1 pt-2.5 leading-tight shadow-[0_3px_#f2709c]">Resident</Link>
           <Link to="/auth/staff-login" className="pb-1 pt-2.5 leading-tight hover:shadow-[0_1px_currentColor]">City staff</Link>

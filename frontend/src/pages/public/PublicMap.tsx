@@ -18,7 +18,7 @@ import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
 import type { CityMapItem } from '../../components/city/CityMap';
 import type { CityPulse, PublicTicket, Ticket } from '../../lib/types';
 import { t } from '../../lib/i18n';
-import { getMotion, setMotion } from '../../lib/preferences';
+import { getMotion } from '../../lib/preferences';
 import { isOpenStatus, isOverdue, isResolvedStatus, mapStatusLabel } from '../../lib/ticketStatus';
 import { CITY_CENTER, CITY_NAME, CITY_TICKETS_NEAR_URL } from '../../lib/city';
 import '../../components/city/city.css';
@@ -52,7 +52,7 @@ export const PublicMap: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(false);
-  const [moving, setMoving] = useState(getMotion);
+  const [moving] = useState(getMotion);
   const [in3D, setIn3D] = useState(can3D);
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -177,9 +177,9 @@ export const PublicMap: React.FC = () => {
   ];
   const lead = !updatedAt ? t('Loading the live map')
     : tickets.length === 0 ? t('No reports yet. If something is broken, report it and it will appear here.')
-    : !summary ? t('Every mark stands where the problem is.')
-    : summary.open === 1 ? t('1 problem is open in {city}. Every mark stands where the problem is.', { city: CITY_NAME })
-    : t('{n} problems are open in {city}. Every mark stands where the problem is.', { n: summary.open, city: CITY_NAME });
+    : !summary ? t('Each circle is a reported problem.')
+    : summary.open === 1 ? t('1 problem is open in {city}. Each circle is a reported problem.', { city: CITY_NAME })
+    : t('{n} problems are open in {city}. Each circle is a reported problem.', { n: summary.open, city: CITY_NAME });
   const filters = (
     <>
       <div role="group" aria-label={t('Show')} className="flex gap-[1.3em]">
@@ -205,7 +205,7 @@ export const PublicMap: React.FC = () => {
             <CityMap
               items={items} heat={showHeatmap} moving={moving} lead={lead} filters={filters} onFail={() => setIn3D(false)}
               openNear={openNear} canReport={!role || role === 'citizen'}
-              switches={<>{heatSwitch}<button type="button" aria-pressed={moving} onClick={() => { setMotion(!moving); setMoving(!moving); }}>{t('Animation')}</button></>}
+              switches={heatSwitch}
             />
           </Suspense>
         ) : (
@@ -249,7 +249,7 @@ export const PublicMap: React.FC = () => {
 
       <Figures items={[
         { label: t('Open now'), value: summary?.open },
-        { label: t('Fixed'), value: summary?.fixed, note: summary && t('{n} confirmed by residents', { n: summary.confirmed ?? 0 }) },
+        { label: t('Fixed'), value: summary?.fixed, note: summary?.confirmed ? t('{n} confirmed by residents', { n: summary.confirmed }) : undefined },
         { label: t('City score'), value: updatedAt ? (cityScore === null ? '?' : cityScore.toFixed(0)) : null, note: updatedAt && (cityScore === null ? t('No score yet') : t('Out of 100, higher is better')) },
         { label: t('Areas covered'), value: updatedAt ? wards.length : null },
       ]} />

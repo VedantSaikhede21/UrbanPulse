@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { needsAnswer } from '../../components/app/AskFixed';
 import { headline, markOf, ownSide, pictureOf, pictureSide, reportName, type AnyReport } from '../../components/app/cards';
 import { kindName } from '../../components/app/kinds';
-import { Drawing, MotionButton, useDesk } from '../../components/desk/Desk';
+import { Drawing, useDesk } from '../../components/desk/Desk';
 import { FRONT_MARK, markFront } from '../../components/desk/paper';
 import { easeOut, turn } from '../../components/desk/places';
 import { Card } from '../../components/desk/things';
@@ -320,7 +320,6 @@ export const Postcards: React.FC = () => {
           <button type="button" className="desk-link" disabled={at === shown.length - 1} onClick={() => slide(at + 1)}>{t('Next')}</button>
           <span className="desk-end flex gap-[2em]">
             <button type="button" className="desk-link" onClick={() => setAsList(true)}>{t('See them as a list')}</button>
-            <MotionButton />
           </span>
         </div>
       )}

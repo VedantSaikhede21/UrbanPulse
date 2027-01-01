@@ -41,8 +41,8 @@ export const AgentLine: React.FC = () => {
   return (
     <section ref={root} id="how-it-works" className="hm-flow">
       <div className="hm-head">
-        <h2>Nine agents. One report.</h2>
-        <p>Each one makes a single decision and says why. Tap any step to open it.</p>
+        <h2>How a report gets sorted</h2>
+        <p>Nine AI agents and one officer handle each report. Tap a step to see what it does.</p>
       </div>
       <ol className="hm-line">
         {STEPS.map(({ verb, result, detail, who, person, picture }, i) => (

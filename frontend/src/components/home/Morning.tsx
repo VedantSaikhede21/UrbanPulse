@@ -13,7 +13,7 @@ export const Morning: React.FC = () => (
       <img src="/story/v2/img/creek-day.webp" alt="The city across a creek in the morning, with flamingos in the water" loading="lazy" />
       <div className="hm-head">
         <h2>Something broken on your street?</h2>
-        <p>Send a photo. Follow it until it is fixed.</p>
+        <p>Send a photo and follow your report until it is fixed.</p>
         <div className="sd-actions">
           <Link className="sd-pill sd-big" to="/citizen/report">Report a problem</Link>
           <Link className="sd-underlined" to="/public-map">Open the city map</Link>

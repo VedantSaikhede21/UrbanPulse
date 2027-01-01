@@ -32,20 +32,20 @@ export function setDefaultMap(style: MapStyle): void {
 
 const MOTION_KEY = 'up:story-motion';
 
-/** The visitor's own choice wins; otherwise follow the computer's setting. */
+/** Follows the computer's setting, unless the visitor pressed play on the home page. */
 export function getMotion(): boolean {
-  let chosen: string | null = null;
+  let played = false;
   try {
-    chosen = localStorage.getItem(MOTION_KEY);
+    played = localStorage.getItem(MOTION_KEY) === 'on';
   } catch {
-    // Storage blocked: fall through to the computer's setting.
+    // Storage blocked: only the computer's setting counts.
   }
-  return chosen ? chosen === 'on' : !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return played || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function setMotion(on: boolean): void {
+export function playMotion(): void {
   try {
-    localStorage.setItem(MOTION_KEY, on ? 'on' : 'off');
+    localStorage.setItem(MOTION_KEY, 'on');
   } catch {
     // The choice lasts for this page only.
   }

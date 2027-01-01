@@ -463,7 +463,7 @@ def trust_fraud_agent(state: TicketState) -> Dict[str, Any]:
         else:
             reasoning = (
                 f"Reputation score {reputation}/200, {recent_count} recent submissions. "
-                "Account verified — fraud checks passed."
+                "Nothing unusual about this account."
             )
 
         logs = state.trace_logs + [{
@@ -516,8 +516,7 @@ def deduplication_agent(state: TicketState) -> Dict[str, Any]:
                 is_duplicate = True
                 duplicate_of_id = str(row[0])
                 reasoning = (
-                    f"Duplicate detected — merged with parent incident {duplicate_of_id[:8]}… "
-                    f"within 100m radius for '{state.category}'."
+                    f"Someone already reported this within 100 metres, so it is linked to report {duplicate_of_id[:8]}."
                 )
         except Exception as e:
             logger.warning("deduplication_query_failed", error=str(e))

@@ -19,13 +19,13 @@ interface AuthLayoutProps {
 const SIDE: Record<AuthVariant, { picture: string; title: string; lines: string[] }> = {
   citizen: {
     picture: 'creek-day',
-    title: 'Tell the city. Then watch it get fixed.',
-    lines: ['Add a photo and pin the spot.', 'It goes to the right team, with a deadline.', 'You see every step until it is done.'],
+    title: 'Report a problem on your street',
+    lines: ['Add a photo and pin the spot.', 'It goes to the right team, with a deadline.', 'You can follow it until it is fixed.'],
   },
   staff: {
     picture: 'creek-night',
-    title: 'The work of the day, in order.',
-    lines: ['The most urgent reports come first.', 'Each one says why it is urgent.', 'A photo of the repair closes it.'],
+    title: 'Your reports, most urgent first',
+    lines: ['Each report shows its deadline.', 'It says why it is urgent.', 'Add a photo of the repair to close it.'],
   },
 };
 
