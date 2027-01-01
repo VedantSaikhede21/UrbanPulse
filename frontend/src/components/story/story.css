@@ -265,7 +265,7 @@ html.is-home body { background: #a9d2f0; }
 
 @media (max-width: 900px) {
   .sd-nav { grid-template-columns: 1fr auto; padding: 0 18px; }
-  .sd-nav nav, .sd-play { display: none; }
+  .sd-nav nav { display: none; }
   .sd-nav-right { gap: 16px; }
   .sd-scenes ul, .sd-pair { grid-template-columns: 1fr; }
 }

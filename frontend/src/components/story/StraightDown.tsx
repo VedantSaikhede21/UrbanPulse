@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { getMotion, playMotion } from '../../lib/preferences';
 import { CHECKS } from './checks';
 import { CHAPTERS, TIDE_BANDS, startStory } from './engine';
 import { BRANCHES, LAMPS, PIPE } from './math';
@@ -10,7 +9,7 @@ import './story.css';
 const SMALL_SCREEN = '(max-width: 900px)';
 const REPORT_PATH = '/citizen/report';
 
-const startsMoving = () => !window.matchMedia(SMALL_SCREEN).matches && getMotion();
+const startsMoving = () => !window.matchMedia(SMALL_SCREEN).matches;
 
 const Logo = () => (
   <Link className="sd-logo" to="/" onClick={() => window.scrollTo({ top: 0 })}>
@@ -29,21 +28,8 @@ const Logo = () => (
 export const StraightDown: React.FC = () => {
   const root = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
-  const [moving, setMoving] = useState(startsMoving);
+  const [moving] = useState(startsMoving);
   const [past, setPast] = useState(false);
-
-  const play = () => {
-    playMotion();
-    window.scrollTo({ top: 0 });
-    setMoving(true);
-  };
-
-  // Lets the story's own transitions run for someone whose computer asks for
-  // less motion but who chose to play it (see the rule in index.css).
-  useLayoutEffect(() => {
-    document.documentElement.classList.toggle('full-motion', moving);
-    return () => document.documentElement.classList.remove('full-motion');
-  }, [moving]);
 
   useEffect(() => (moving ? startStory(root.current!) : undefined), [moving]);
 
@@ -81,7 +67,7 @@ export const StraightDown: React.FC = () => {
           <Link className="sd-pill" to={REPORT_PATH}>Report a problem</Link>
         </div>
       </header>
-      {moving ? <MovingStory /> : <StillStory onPlay={play} />}
+      {moving ? <MovingStory /> : <StillStory />}
       <p id="after-story" className="sd-note" tabIndex={-1}>
         The city is a 3D model and the pothole is an example.
       </p>
@@ -201,15 +187,14 @@ const MovingStory = React.memo(() => (
   </div>
 ));
 
-/** The same story without movement: for small screens and for less motion. */
-const StillStory: React.FC<{ onPlay: () => void }> = ({ onPlay }) => {
+/** The same story without movement: for small screens. */
+const StillStory: React.FC = () => {
   const scene = (image: string) => ({ backgroundImage: `url(/story/v2/img/${image}.webp)` });
   return (
     <div className="sd-scenes">
       <section style={scene('sky')}>
         <h1>From up here,<br />everything looks fine.</h1>
         <p>One photo of a street problem becomes a repair with a deadline.</p>
-        <button type="button" className="sd-pill sd-big sd-play" onClick={onPlay}>Play the animation</button>
       </section>
       <section className="sd-scene-block" style={scene('block-broken')}>
         <h2>Down here,<br />it doesn’t.</h2>

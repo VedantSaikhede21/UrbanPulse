@@ -119,7 +119,6 @@ export class CityEngine {
   private flight = 0;
   /** Looking straight down, during a drop from the sky. */
   private above = false;
-  private moving = true;
   /** Nothing lies over the map, so it uses the whole window. */
   private bare = false;
   private pinned: { el: HTMLElement; at: Spot } | null = null;
@@ -133,7 +132,7 @@ export class CityEngine {
       container: box, style: cityStyle(ground, fontsOf(box), dark), ...START, minZoom: 10, maxZoom: 19.2, maxPitch: 65,
       maxBounds: EDGES, attributionControl: false, // the page shows the credits
       canvasContextAttributes: { antialias: true },
-      pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
+      reduceMotion: false, pitchWithRotate: false, fadeDuration: 200, scrollZoom: false,
       transformCameraUpdate: ({ zoom }) => ({ pitch: this.above ? 0 : lean(zoom) }),
     });
     this.town = townLayer(town, drives, MercatorCoordinate, HILLS);
@@ -246,13 +245,6 @@ export class CityEngine {
     return Math.max(this.map.getMinZoom(), Math.log2(Math.max(w / (b.x - a.x), h / (b.y - a.y)) / 512));
   }
 
-  setMoving(on: boolean) {
-    this.moving = on;
-    this.town.moving = on;
-    if (!on) this.stop();
-    this.map.triggerRepaint();
-  }
-
   /** Runs now, or as soon as the map has its layers. */
   private ready(act: () => void) {
     if (this.map.getLayer('town')) act(); else this.map.once('load', act);
@@ -321,7 +313,7 @@ export class CityEngine {
       el.addEventListener('click', e => { e.stopPropagation(); this.press(reports); });
       const marker = new Marker({ element: el, anchor: 'bottom', opacityWhenCovered: '1' }).setLngLat(at).addTo(map);
       const parent = old.find(g => reports.every(r => g.reports.some(o => o.id === r.id)));
-      if (!first && this.moving) {
+      if (!first) {
         const a = map.project(at), b = parent ? map.project(parent.at) : a;
         el.firstElementChild!.animate(
           [{ transform: `translate(${b.x - a.x}px,${b.y - a.y}px) scale(.4)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
@@ -344,7 +336,7 @@ export class CityEngine {
 
   private slide(to: Partial<Place>, duration = 900) {
     this.stop();
-    this.map.easeTo({ ...to, duration: this.moving ? duration : 0, essential: true });
+    this.map.easeTo({ ...to, duration, essential: true });
   }
 
   /** One stop closer or further away: three presses from the whole city to the street. */
@@ -381,7 +373,6 @@ export class CityEngine {
     this.stop();
     map.stop();
     const mine = this.flight, from = map.getCenter().toArray() as Point, z0 = map.getZoom(), b1 = to.bearing ?? map.getBearing();
-    if (!this.moving) { map.jumpTo(to); return true; }
     const far = metres(from, to.center);
     if (z0 > 14.8 && to.zoom > 14.8 && far < 700) {
       this.slide(to);

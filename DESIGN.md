@@ -13,7 +13,7 @@
 > - **Parts:** pages are built from `frontend/src/components/ui/kit.tsx`, with hairlines instead of cards. A page title states the finding, such as "4 reports are waiting for an officer".
 > - **Status:** a ring that fills up as a report moves along, always next to words, and the same ring on maps. Late work gets pink behind dark words.
 > - **The pink dot** marks where you are: in menus, on the journey line and in the officer's queue.
-> - **Motion:** every animation has a reduced-motion version.
+> - **Motion:** animations play for everyone; there is no switch and no reduced-motion version (owner's decision, 2027-01-01).
 > - **Resident pages are an app** (`frontend/src/components/layout/AppLayout.tsx`, class `.app`): Baloo 2 for everything, a forest rail at the left, rounded tiles on white, and large words that say what happens next. Staff pages keep the type and hairlines above.
 > - **Pictures of a problem** come from `frontend/src/components/app/Scene.tsx`: five street scenes with a person or animal dealing with the problem, all on one ground line. No floating objects. The map uses the same scenes from `public/app/v1/`.
 > - **Words on resident pages** go through `t()` in `frontend/src/lib/i18n.ts`, with Hindi and Marathi in `frontend/src/words/`. `npm test` fails when a sentence has no translation.

@@ -13,11 +13,8 @@ export const pageTransition: Variants = {
   exit: { opacity: 0, y: -4, transition: { duration: 0.1 } },
 };
 
-/**
- * DESIGN: "Page transitions should skip animation on reduced motion."
- * Cross-fade only — no travel, no spring.
- */
-export const reducedPageTransition: Variants = {
+/** A cross-fade only, for pages whose camera moves on its own. */
+export const stillPageTransition: Variants = {
   initial: { opacity: 0 },
   animate: { opacity: 1, transition: { duration: 0.12 } },
   exit: { opacity: 0, transition: { duration: 0.08 } },

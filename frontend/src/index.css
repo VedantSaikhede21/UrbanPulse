@@ -128,13 +128,3 @@
 @keyframes scene-spark { 0%, 40%, 60% { opacity: 1; } 20%, 50%, 80% { opacity: 0; } }
 
 @keyframes sheet-in { from { transform: translateX(60px); opacity: 0; } }
-
-@media (prefers-reduced-motion: reduce) {
-  /* .full-motion: the visitor pressed play on the home page story. */
-  html:not(.full-motion) *, html:not(.full-motion) *::before, html:not(.full-motion) *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}

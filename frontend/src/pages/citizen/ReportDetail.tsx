@@ -73,7 +73,7 @@ function useReply(ticket: Ticket | null, address: string | null) {
     behind.visible = false;
     group.add(photo, behind, letter);
     cards.current = { photo, behind, letter };
-    letter.visible = !world.motion;
+    letter.visible = false;
     world.go('reply').then(() => {
       if (letter.visible || cards.current?.letter !== letter) return;
       // The answer slides in once the desk is there.

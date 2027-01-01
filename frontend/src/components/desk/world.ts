@@ -13,7 +13,6 @@ const FULL_SCREEN = 'varying vec2 u; void main(){ u = uv; gl_Position = vec4(pos
 export class World {
   readonly camera = new T.PerspectiveCamera(24, BASE, 0.1, 90);
   readonly scene = new T.Scene();
-  motion = true;
   time = 0;
   /** Moves the whole picture up, in window heights, when a page scrolls. */
   lift = 0;
@@ -185,7 +184,7 @@ export class World {
     this.sun.position.copy(this.sun.target.position).addScaledVector(sun, -22);
     this.sun.target.updateMatrixWorld();
     this.sun.intensity = power;
-    light.uShift.value.set(leaf[0], leaf[1], 1, this.motion ? this.time : 0);
+    light.uShift.value.set(leaf[0], leaf[1], 1, this.time);
   }
 
   frame(dt: number) {
@@ -198,7 +197,6 @@ export class World {
     for (const tick of this.ticks) tick();
     const busy = this.tweens.size > 0;
     if (busy) this.quiet = 0;
-    if (!this.motion && this.quiet > 70) return; // nothing moves, so rest
     if (window.scrollY > this.height * 1.05) return; // scrolled out of sight
     this.quiet += 1;
     this.shake = this.shake < 0.01 ? 0 : this.shake * 0.8;
@@ -206,10 +204,8 @@ export class World {
     for (const line of this.aimed) line();
     light.uSeed.value = (light.uSeed.value + 0.61803) % 1;
 
-    // Pictures are averaged over time: it smooths the shadows, and without motion one page dissolves into the next.
-    const share = this.fresh ? 1
-      : this.motion ? (busy ? 0.8 : this.quiet < 12 ? 0.35 : 0.14)
-      : this.quiet < 24 ? 0.17 : Math.max(1 / (this.quiet - 23), 0.05);
+    // Pictures are averaged over time: it smooths the shadows.
+    const share = this.fresh ? 1 : busy ? 0.8 : this.quiet < 12 ? 0.35 : 0.14;
     this.fresh = false;
     const r = this.renderer;
     r.setRenderTarget(this.now);
@@ -224,9 +220,9 @@ export class World {
     r.render(this.final, this.flat);
   }
 
-  /** Runs `step` from 0 to 1. Without motion it jumps to the end, and the picture dissolves. */
+  /** Runs `step` from 0 to 1. While the desk is not on screen it jumps to the end. */
   tween(length: number, step: (t: number) => void, curve: Curve = ease): Promise<void> {
-    if (!this.motion || !this.running) {
+    if (!this.running) {
       step(1);
       this.wake();
       return Promise.resolve();
@@ -311,7 +307,7 @@ export class World {
 
   /** The stamp comes down on a card. `ink` draws the mark at the moment it lands; x and y are in card units (1800 by 1200). */
   async press(card: Card, x: number, y: number, ink: () => void): Promise<void> {
-    if (!this.motion || !this.running) {
+    if (!this.running) {
       ink();
       this.wake();
       return;

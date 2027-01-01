@@ -20,8 +20,6 @@ export interface TownLayer extends CustomLayerInterface {
   flat: boolean;
   /** After sunset: windows and shops are lit. */
   dark: boolean;
-  /** False: no moving traffic, and buildings stand at once. */
-  moving: boolean;
   /** The building under a spot on the screen (-1 to 1 both ways), and where on it, in metres. */
   pick(x: number, y: number): { id: number; at: Spot } | null;
   /** Where a spot in the town is on the screen, -1 to 1 both ways. Null when it is behind the camera. */
@@ -336,7 +334,7 @@ export function townLayer(data: TownData, drives: Route[], MercatorCoordinate: t
       }
       return best;
     },
-    id: 'town', type: 'custom', renderingMode: '3d', flat: true, dark: false, moving: true, asleep: false,
+    id: 'town', type: 'custom', renderingMode: '3d', flat: true, dark: false, asleep: false,
     onAdd(m, context) {
       const gl = context as Gl;
       map = m; kept = [];
@@ -373,9 +371,9 @@ export function townLayer(data: TownData, drives: Route[], MercatorCoordinate: t
       const now = performance.now() / 1000, passed = Math.min(.1, now - last); last = now;
       const close = zoom >= POP_AT || (clock > 0 && zoom >= SINK_AT);
       if (close && clock === 0) { const c = map.getCenter(); heart = [(c.lng - data.origin[0]) * east, (c.lat - data.origin[1]) * M_PER_DEG]; }
-      if (this.moving) { clock = Math.min(CLOCK_END, Math.max(0, clock + (close ? passed : -passed * 4))); seconds += passed; } else clock = close ? CLOCK_END : 0;
+      clock = Math.min(CLOCK_END, Math.max(0, clock + (close ? passed : -passed * 4))); seconds += passed;
       if (!close && clock > 0) clock = Math.min(clock, 3.4); // what is far off is out of sight already
-      if (this.moving && !this.asleep && (close || clock > 0)) map.triggerRepaint();
+      if (!this.asleep && (close || clock > 0)) map.triggerRepaint();
       if (!fade) return;
       // Moved to the origin in double precision, so nothing shakes up close.
       const a = args.defaultProjectionData.mainMatrix, m = Float32Array.from(a as ArrayLike<number>);

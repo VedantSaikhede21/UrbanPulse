@@ -135,17 +135,17 @@
 
 /* ---------- parallax ----------
    The three big pictures drift slower than the page and their titles a little
-   faster, so the pictures read as further away. Only with motion on, and only
-   where the browser can tie movement to the scroll. */
+   faster, so the pictures read as further away. Only where the
+   browser can tie movement to the scroll. */
 @supports (animation-timeline: view()) {
   @media (min-width: 901px) {
-    .full-motion .hm :is(.hm-street-pic, .hm-morning) { overflow: clip; }
-    .full-motion .hm :is(.hm-street-pic, .hm-morning) > img { animation: hm-far linear both; animation-timeline: view(); }
+    .hm :is(.hm-street-pic, .hm-morning) { overflow: clip; }
+    .hm :is(.hm-street-pic, .hm-morning) > img { animation: hm-far linear both; animation-timeline: view(); }
     /* The switch rides along, so it stays on its lamp: 4.5vw is 8% of the picture's height. */
-    .full-motion .hm-street-pic { view-timeline-name: --street; }
-    .full-motion .hm-switch { left: 18.8%; top: 31.9%; animation: hm-far-switch linear both; animation-timeline: --street; }
-    .full-motion .hm .hm-air { animation: hm-far-city linear both; animation-timeline: view(); }
-    .full-motion .hm :is(.hm-street-pic, .hm-morning) > .hm-head { animation: hm-near linear both; animation-timeline: view(); }
+    .hm .hm-street-pic { view-timeline-name: --street; }
+    .hm .hm-switch { left: 18.8%; top: 31.9%; animation: hm-far-switch linear both; animation-timeline: --street; }
+    .hm .hm-air { animation: hm-far-city linear both; animation-timeline: view(); }
+    .hm :is(.hm-street-pic, .hm-morning) > .hm-head { animation: hm-near linear both; animation-timeline: view(); }
   }
 }
 @keyframes hm-far { from { translate: 0 -8%; scale: 1.17; } to { translate: 0 8%; scale: 1.17; } }
