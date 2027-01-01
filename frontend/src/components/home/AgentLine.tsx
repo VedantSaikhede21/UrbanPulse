@@ -12,9 +12,6 @@ export const AgentLine: React.FC = () => {
   const [current, setCurrent] = useState(RESTING_STEP);
 
   useEffect(() => {
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      && !document.documentElement.classList.contains('full-motion');
-    if (still) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;
       observer.disconnect();

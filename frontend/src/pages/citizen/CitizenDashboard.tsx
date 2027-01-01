@@ -167,8 +167,8 @@ export const CitizenDashboard: React.FC = () => {
       document.documentElement.style.cursor = over ? 'pointer' : '';
     };
     const tick = () => {
-      const down = world.motion ? Math.min(1, window.scrollY / window.innerHeight) : 0;
-      x = world.motion ? x + (aim.x - x) * 0.07 : 0;
+      const down = Math.min(1, window.scrollY / window.innerHeight);
+      x = x + (aim.x - x) * 0.07;
       world.lift = down * 0.62;
       letters.visible = !!letters.material.map && window.innerWidth > window.innerHeight * 1.2; // desk.css shows them above the box instead
       letters.position.x = -0.16 * x;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { getDefaultMap, getMotion, setDefaultMap } from '../../lib/preferences';
+import { getDefaultMap, setDefaultMap } from '../../lib/preferences';
 import { CITY, CityEngine, TOWN, loadCity, type Building, type CityReport } from './engine';
 import { t } from '../../lib/i18n';
 import { satelliteAttribution } from '../../lib/mapTiles';
@@ -17,7 +17,6 @@ export interface CityMapItem extends CityReport {
 interface Props {
   items: CityMapItem[];
   heat: boolean;
-  moving: boolean;
   /** The line under the title. */
   lead: ReactNode;
   /** Choices for the bottom line, before the map's own. */
@@ -33,7 +32,7 @@ interface Props {
 }
 
 /** The city in 3D over the whole window, with a card on a stem for every report. */
-export default function CityMap({ items, heat, moving, lead, filters, switches, openNear, canReport, onFail }: Props) {
+export default function CityMap({ items, heat, lead, filters, switches, openNear, canReport, onFail }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<CityEngine | null>(null);
   const [drawn, setDrawn] = useState(false);
@@ -64,7 +63,7 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
         onLost: () => setRound(r => r + 1),
       }, isDark());
       made.map.once('load', () => {
-        if (getMotion()) made?.open();
+        made?.open();
         setDrawn(true);
       });
       setEngine(made);
@@ -80,7 +79,6 @@ export default function CityMap({ items, heat, moving, lead, filters, switches, 
     };
   }, [round]);
 
-  useEffect(() => { engine?.setMoving(moving); }, [engine, moving]);
   // The sun can set while someone is looking. A satellite picture is always a day picture.
   useEffect(() => {
     const id = setInterval(() => setDark(isDark()), 60000);

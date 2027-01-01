@@ -18,7 +18,6 @@ import { ClusteredMarkers } from '../../components/map/ClusteredMarkers';
 import type { CityMapItem } from '../../components/city/CityMap';
 import type { CityPulse, PublicTicket, Ticket } from '../../lib/types';
 import { t } from '../../lib/i18n';
-import { getMotion } from '../../lib/preferences';
 import { isOpenStatus, isOverdue, isResolvedStatus, mapStatusLabel } from '../../lib/ticketStatus';
 import { CITY_CENTER, CITY_NAME, CITY_TICKETS_NEAR_URL } from '../../lib/city';
 import '../../components/city/city.css';
@@ -52,7 +51,6 @@ export const PublicMap: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(false);
-  const [moving] = useState(getMotion);
   const [in3D, setIn3D] = useState(can3D);
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -203,7 +201,7 @@ export const PublicMap: React.FC = () => {
         {in3D ? (
           <Suspense fallback={null}>
             <CityMap
-              items={items} heat={showHeatmap} moving={moving} lead={lead} filters={filters} onFail={() => setIn3D(false)}
+              items={items} heat={showHeatmap} lead={lead} filters={filters} onFail={() => setIn3D(false)}
               openNear={openNear} canReport={!role || role === 'citizen'}
               switches={heatSwitch}
             />

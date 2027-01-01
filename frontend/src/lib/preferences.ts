@@ -30,27 +30,6 @@ export function setDefaultMap(style: MapStyle): void {
   }
 }
 
-const MOTION_KEY = 'up:story-motion';
-
-/** Follows the computer's setting, unless the visitor pressed play on the home page. */
-export function getMotion(): boolean {
-  let played = false;
-  try {
-    played = localStorage.getItem(MOTION_KEY) === 'on';
-  } catch {
-    // Storage blocked: only the computer's setting counts.
-  }
-  return played || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-export function playMotion(): void {
-  try {
-    localStorage.setItem(MOTION_KEY, 'on');
-  } catch {
-    // The choice lasts for this page only.
-  }
-}
-
 async function preferencesRequest(init?: RequestInit): Promise<Preferences> {
   const res = await apiFetch('/api/me/preferences', init);
   if (!res.ok) throw new Error(`Could not reach your settings (${res.status})`);

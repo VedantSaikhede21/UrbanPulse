@@ -134,7 +134,7 @@ export const ReportIssue: React.FC = () => {
   /** The photo slides under the letter, the card turns over and leaves for the post. */
   const flyAway = async () => {
     const all = cards.current;
-    if (!world || !all || !world.motion) return;
+    if (!world || !all) return;
     all.letter.show(writtenSide({ text: words, to: [kindOf(category ?? UNSORTED).name, ...addressLines('', place?.address).slice(1)] }));
     all.letter.show(attached ? attachedSide(attached) : wordSide(words, ''), 'back');
     await world.move(all.photo, all.letter.position.clone().setZ(0.1), all.letter.quaternion.clone(), 0.55);

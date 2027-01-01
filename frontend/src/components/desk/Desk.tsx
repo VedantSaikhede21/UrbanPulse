@@ -1,7 +1,6 @@
 /** Puts the 3D desk behind the resident pages. It stays while the pages change, so the camera can travel. */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { matchPath, useLocation } from 'react-router-dom';
-import { getMotion } from '../../lib/preferences';
 import { CARD_H, CARD_W, loadFonts } from './paper';
 import type { PlaceName } from './places';
 import type { Card } from './things';
@@ -24,16 +23,14 @@ interface DeskState {
   world: World | null;
   /** No 3D here: pages show the same cards as pictures. */
   flat: boolean;
-  moving: boolean;
 }
 
-const DeskContext = createContext<DeskState>({ world: null, flat: false, moving: false });
+const DeskContext = createContext<DeskState>({ world: null, flat: false });
 export const useDesk = () => useContext(DeskContext);
 
 export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
   const onDesk = placeOf(pathname) !== null;
-  const moving = getMotion();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [world, setWorld] = useState<World | null>(null);
   const [flat, setFlat] = useState(false);
@@ -48,12 +45,6 @@ export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [onDesk]);
 
   useEffect(() => {
-    if (!world) return;
-    world.motion = moving;
-    world.wake();
-  }, [world, moving]);
-
-  useEffect(() => {
     if (!world || !onDesk) return;
     world.start();
     return () => world.stop();
@@ -63,12 +54,11 @@ export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) 
     if (!onDesk) return;
     const root = document.documentElement;
     root.classList.add('on-desk');
-    root.classList.toggle('full-motion', moving);
-    return () => root.classList.remove('on-desk', 'full-motion');
-  }, [onDesk, moving]);
+    return () => root.classList.remove('on-desk');
+  }, [onDesk]);
 
   return (
-    <DeskContext.Provider value={{ world, flat, moving }}>
+    <DeskContext.Provider value={{ world, flat }}>
       <canvas ref={canvas} aria-hidden="true" className="desk-canvas" data-on={onDesk && !!world} />
       {children}
     </DeskContext.Provider>

@@ -31,9 +31,9 @@ html.on-desk .app { background: none; color: theme('colors.paper'); }
 .desk-foot > .desk-end { margin-left: auto; }
 
 /* Words come in one after the other, once the camera is on its way. */
-.full-motion .desk-in > * { animation: desk-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.5s backwards; }
-.full-motion .desk-in > :nth-child(2) { animation-delay: 0.58s; }
-.full-motion .desk-in > :nth-child(n + 3) { animation-delay: 0.66s; }
+.desk-in > * { animation: desk-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.5s backwards; }
+.desk-in > :nth-child(2) { animation-delay: 0.58s; }
+.desk-in > :nth-child(n + 3) { animation-delay: 0.66s; }
 @keyframes desk-in { from { opacity: 0; transform: translateY(22px); } }
 .desk [data-away='true'] { opacity: 0; pointer-events: none; transition: opacity 0.25s; }
 

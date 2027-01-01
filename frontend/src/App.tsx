@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useLayoutEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion, MotionConfig } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { RoleLayout } from './components/layout/RoleLayout';
 import { AuthProvider } from './context/AuthContext';
 import type { UserRole } from './lib/auth';
@@ -8,7 +8,7 @@ import { ToastProvider } from './components/ui/Toast';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { DeskHost, placeOf } from './components/desk/Desk';
 import { RoleGuard, GuestOnly } from './components/layout/RoleGuard';
-import { pageTransition, reducedPageTransition } from './lib/motion';
+import { pageTransition, stillPageTransition } from './lib/motion';
 import { Spinner } from './components/ui/kit';
 import { KeyboardShortcutsHelp } from './components/ui/KeyboardShortcutsHelp';
 import { activateLanguage } from './lib/i18n';
@@ -91,21 +91,14 @@ const App: React.FC = () => {
   return (
     <AuthProvider>
       <ToastProvider>
-        {/* `reducedMotion="user"` makes every framer-motion animation in the app
-            honour the OS "reduce motion" setting. Without it, JS-driven
-            animations (whileInView reveals, scroll-linked fades, infinite
-            pulses) keep running for users who asked for less movement, and a
-            fast scroll could leave revealed content stranded at opacity 0. */}
-        <MotionConfig reducedMotion="user">
-          <Router>
-            <KeyboardShortcutsHelp />
-            <ErrorBoundary>
-              <Suspense fallback={fallback}>
-                <DeskHost><Pages /></DeskHost>
-              </Suspense>
-            </ErrorBoundary>
-          </Router>
-        </MotionConfig>
+        <Router>
+          <KeyboardShortcutsHelp />
+          <ErrorBoundary>
+            <Suspense fallback={fallback}>
+              <DeskHost><Pages /></DeskHost>
+            </Suspense>
+          </ErrorBoundary>
+        </Router>
       </ToastProvider>
     </AuthProvider>
   );
@@ -134,7 +127,7 @@ function Pages() {
   const location = useLocation();
   const { pathname } = location;
   // Pages on the desk do not slide: the camera moves, and what lies on the cards has to stay in line with them.
-  const transition = useReducedMotion() || placeOf(pathname) ? reducedPageTransition : pageTransition;
+  const transition = placeOf(pathname) ? stillPageTransition : pageTransition;
 
   // The window keeps its scroll position between pages unless told otherwise.
   useLayoutEffect(() => { window.scrollTo(0, 0); }, [pathname]);
