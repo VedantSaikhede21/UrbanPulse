@@ -129,7 +129,6 @@ export const Settings: React.FC = () => {
               </div>
             )}
           </Row>
-          <Row label={t('Theme')} detail={t('The app has one light theme.')}>{t('Light')}</Row>
         </Rows>
       </Section>
 

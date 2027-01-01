@@ -21,12 +21,18 @@ export const Profile: React.FC = () => {
   const [error, setError] = useState(false);
   const [me, setMe] = useState<{ name?: string | null; email?: string | null; phone?: string | null } | null>(() => lastAnswer('/api/me') ?? null);
   const [attempt, setAttempt] = useState(0);
+  const [whatsApp, setWhatsApp] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     apiFetch('/api/me')
       .then(res => (res.ok ? res.json() : null))
       .then(data => { if (!cancelled) setMe(data); })
+      .catch(() => {});
+    // Linking a number sends a code on WhatsApp, so only offer it where that works.
+    apiFetch('/api/health')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (!cancelled) setWhatsApp(!!data?.twilio_configured); })
       .catch(() => {});
     apiFetch('/api/tickets')
       .then(async res => {
@@ -85,7 +91,7 @@ export const Profile: React.FC = () => {
               ))}
             </dl>
           ) : <SkeletonRows rows={3} className="h-10" />}
-          {me && !me.phone && <LinkPhone onLinked={() => setAttempt(n => n + 1)} />}
+          {whatsApp && me && !me.phone && <LinkPhone onLinked={() => setAttempt(n => n + 1)} />}
         </section>
 
         <section className="tile !p-8">

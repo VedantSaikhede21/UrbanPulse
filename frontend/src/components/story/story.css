@@ -69,7 +69,6 @@ html.is-home body { background: #a9d2f0; }
 .sd-nav.is-light { color: var(--light); }
 .is-still .sd-nav { background: var(--soft); }
 .sd .sd-nav.is-past { background: var(--ink); color: var(--light); }
-.is-past .sd-motion { visibility: hidden; }
 
 /* ---------- moving version ---------- */
 .sd-view { position: sticky; top: 0; height: 100vh; overflow: hidden; background: var(--soft); }
@@ -266,7 +265,7 @@ html.is-home body { background: #a9d2f0; }
 
 @media (max-width: 900px) {
   .sd-nav { grid-template-columns: 1fr auto; padding: 0 18px; }
-  .sd-nav nav, .sd-motion, .sd-play { display: none; }
+  .sd-nav nav, .sd-play { display: none; }
   .sd-nav-right { gap: 16px; }
   .sd-scenes ul, .sd-pair { grid-template-columns: 1fr; }
 }

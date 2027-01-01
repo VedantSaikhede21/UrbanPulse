@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { getMotion, setMotion } from '../../lib/preferences';
+import { getMotion, playMotion } from '../../lib/preferences';
 import { CHECKS } from './checks';
 import { CHAPTERS, TIDE_BANDS, startStory } from './engine';
 import { BRANCHES, LAMPS, PIPE } from './math';
@@ -32,10 +32,10 @@ export const StraightDown: React.FC = () => {
   const [moving, setMoving] = useState(startsMoving);
   const [past, setPast] = useState(false);
 
-  const chooseMotion = (on: boolean) => {
-    setMotion(on);
+  const play = () => {
+    playMotion();
     window.scrollTo({ top: 0 });
-    setMoving(on);
+    setMoving(true);
   };
 
   // Lets the story's own transitions run for someone whose computer asks for
@@ -77,16 +77,13 @@ export const StraightDown: React.FC = () => {
           <Link to="/about">About</Link>
         </nav>
         <div className="sd-nav-right">
-          <button type="button" className="sd-motion" onClick={() => chooseMotion(!moving)}>
-            {moving ? 'Turn motion off' : 'Turn motion on'}
-          </button>
           {user ? <Link to="/auth/post-login">My dashboard</Link> : <Link to="/auth/citizen-login">Sign in</Link>}
           <Link className="sd-pill" to={REPORT_PATH}>Report a problem</Link>
         </div>
       </header>
-      {moving ? <MovingStory /> : <StillStory onPlay={() => chooseMotion(true)} />}
+      {moving ? <MovingStory /> : <StillStory onPlay={play} />}
       <p id="after-story" className="sd-note" tabIndex={-1}>
-        The city is a 3D model and the pothole is an example, not a real report.
+        The city is a 3D model and the pothole is an example.
       </p>
     </div>
   );
@@ -156,7 +153,7 @@ const MovingStory = React.memo(() => (
         </section>
         <section className="sd-text sd-on-dark sd-text-end">
           <h2>Now look again<span className="sd-stop-last">.</span></h2>
-          <p>Every report has an owner, a deadline and a page you can follow.</p>
+          <p>Each report goes to one officer, with a deadline you can follow.</p>
           <div className="sd-actions">
             <Link className="sd-pill sd-big" to={REPORT_PATH}>Report a problem</Link>
             <Link className="sd-underlined" to="/public-map">Open the city map</Link>
@@ -212,7 +209,7 @@ const StillStory: React.FC<{ onPlay: () => void }> = ({ onPlay }) => {
       <section style={scene('sky')}>
         <h1>From up here,<br />everything looks fine.</h1>
         <p>One photo of a street problem becomes a repair with a deadline.</p>
-        <button type="button" className="sd-pill sd-big sd-play" onClick={onPlay}>Play the full version</button>
+        <button type="button" className="sd-pill sd-big sd-play" onClick={onPlay}>Play the animation</button>
       </section>
       <section className="sd-scene-block" style={scene('block-broken')}>
         <h2>Down here,<br />it doesn’t.</h2>
@@ -239,7 +236,7 @@ const StillStory: React.FC<{ onPlay: () => void }> = ({ onPlay }) => {
       </section>
       <section className="sd-scene-dark" style={scene('creek-night')}>
         <h2>Now look again.</h2>
-        <p>Every report has an owner, a deadline and a page you can follow.</p>
+        <p>Each report goes to one officer, with a deadline you can follow.</p>
         <div className="sd-actions">
           <Link className="sd-pill sd-big" to={REPORT_PATH}>Report a problem</Link>
           <Link className="sd-underlined" to="/public-map">Open the city map</Link>

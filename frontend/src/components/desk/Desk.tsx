@@ -1,8 +1,7 @@
 /** Puts the 3D desk behind the resident pages. It stays while the pages change, so the camera can travel. */
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { matchPath, useLocation } from 'react-router-dom';
-import { getMotion, setMotion } from '../../lib/preferences';
-import { t } from '../../lib/i18n';
+import { getMotion } from '../../lib/preferences';
 import { CARD_H, CARD_W, loadFonts } from './paper';
 import type { PlaceName } from './places';
 import type { Card } from './things';
@@ -26,19 +25,18 @@ interface DeskState {
   /** No 3D here: pages show the same cards as pictures. */
   flat: boolean;
   moving: boolean;
-  setMoving: (on: boolean) => void;
 }
 
-const DeskContext = createContext<DeskState>({ world: null, flat: false, moving: false, setMoving: () => {} });
+const DeskContext = createContext<DeskState>({ world: null, flat: false, moving: false });
 export const useDesk = () => useContext(DeskContext);
 
 export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pathname } = useLocation();
   const onDesk = placeOf(pathname) !== null;
+  const moving = getMotion();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [world, setWorld] = useState<World | null>(null);
   const [flat, setFlat] = useState(false);
-  const [moving, setMovingState] = useState(getMotion);
   const asked = useRef(false);
 
   useEffect(() => {
@@ -69,23 +67,12 @@ export const DeskHost: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return () => root.classList.remove('on-desk', 'full-motion');
   }, [onDesk, moving]);
 
-  const setMoving = (on: boolean) => {
-    setMotion(on);
-    setMovingState(on);
-  };
-
   return (
-    <DeskContext.Provider value={{ world, flat, moving, setMoving }}>
+    <DeskContext.Provider value={{ world, flat, moving }}>
       <canvas ref={canvas} aria-hidden="true" className="desk-canvas" data-on={onDesk && !!world} />
       {children}
     </DeskContext.Provider>
   );
-};
-
-export const MotionButton: React.FC = () => {
-  const { flat, moving, setMoving } = useDesk();
-  if (flat) return null;
-  return <button type="button" className="desk-link" onClick={() => setMoving(!moving)}>{moving ? t('Turn motion off') : t('Turn motion on')}</button>;
 };
 
 /** Bends a sheet of 1800 by 1200 to four corners on the screen. */

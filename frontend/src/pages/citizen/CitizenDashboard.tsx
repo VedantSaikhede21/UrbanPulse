@@ -6,7 +6,7 @@ import { needsAnswer } from '../../components/app/AskFixed';
 import { NearYou, useNear } from '../../components/app/NearYou';
 import { headline, markOf, pictureOf, pictureSide, reportName } from '../../components/app/cards';
 import { kindName } from '../../components/app/kinds';
-import { MotionButton, useDesk } from '../../components/desk/Desk';
+import { useDesk } from '../../components/desk/Desk';
 import { Letterbox, Letters } from '../../components/desk/box';
 import { WORDS, bandSide, bigWords, plateSide } from '../../components/desk/paper';
 import { easeOut, turn } from '../../components/desk/places';
@@ -245,7 +245,6 @@ export const CitizenDashboard: React.FC = () => {
             <span className="desk-end flex flex-wrap justify-end gap-x-[1.3em] md:max-w-[34vw]">
               {counts.map(([pick, n, label]) => n > 0 && <Link key={pick} to="/citizen/postcards" state={{ pick }} className="desk-link">{t(label, { n })}</Link>)}
               <a href="#near" className="desk-link">{nearCount ? t('{n} open near you', { n: nearCount }) : t('Open near you')}</a>
-              <MotionButton />
             </span>
           </div>
         )}

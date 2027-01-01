@@ -8,7 +8,7 @@ import { supportWords } from '../../components/app/JoinButton';
 import { Messages } from '../../components/app/Messages';
 import { Share } from '../../components/app/Share';
 import { kindName, kindOf } from '../../components/app/kinds';
-import { Drawing, MotionButton, useDesk } from '../../components/desk/Desk';
+import { Drawing, useDesk } from '../../components/desk/Desk';
 import { ANSWER_MARK, markAnswer, writtenSide, type Mark } from '../../components/desk/paper';
 import { easeOut, turn } from '../../components/desk/places';
 import { Card } from '../../components/desk/things';
@@ -305,7 +305,6 @@ export const ReportDetail: React.FC = () => {
           )}
           <div className="desk-acts mt-[0.8em]">
             <button type="button" onClick={openDetails} className="desk-link">{t('Messages, map and details')}</button>
-            <MotionButton />
           </div>
         </section>
         {flat && <Drawing draw={reply.draw} className="absolute right-[4vw] top-[24vh] w-[min(48vw,760px)]" />}
