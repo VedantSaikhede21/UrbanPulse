@@ -29,7 +29,7 @@ The script and both test sets are in `qa/ai_eval/`.
     python qa/ai_eval/run.py --ai on
     python qa/ai_eval/run.py --ai on --app ../urbanpulse-old/backend
 
-It sends at most 12 requests a minute (`--rpm`), about 3 per report, and leaves that waiting out of the times.
+It sends at most 8 requests a minute (`--rpm`; the 1 January 2027 run used `--rpm 14` and hit the free limit a few times), about 3 per report, and leaves that waiting out of the times.
 Each run makes its own local database and deletes it afterwards. The live site is never touched.
 
 ## Backend tests

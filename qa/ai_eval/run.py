@@ -26,7 +26,7 @@ REPO = HERE.parents[1]
 ap = argparse.ArgumentParser()
 ap.add_argument("--ai", choices=["on", "off"], required=True)
 ap.add_argument("--app", default=str(REPO / "backend"), help="backend folder to measure")
-ap.add_argument("--rpm", type=float, default=12, help="most Gemini calls a minute; 0 = no limit")
+ap.add_argument("--rpm", type=float, default=8, help="most Gemini calls a minute; 0 = no limit")
 ap.add_argument("--limit", type=int, default=0, help="only the first N reports and pairs (quick check)")
 ap.add_argument("--pg", default="postgresql://postgres:postgres@localhost:5432", help="local Postgres with PostGIS")
 ap.add_argument("--out", default="", help="write every row to this JSON file")
@@ -217,7 +217,7 @@ try:
           f"decided by AI {sum(r['decided_by'] == 'AI' for r in rep)}")
     for r in rep:
         ok = "ok   " if r["flagged"] == r["should_flag"] else "WRONG"
-        print(f"   {ok} {r['id']} {'flagged ' if r['flagged'] else 'approved'} [{r['decided_by']}] {r['what']}: {r['reason']}")
+        print(f"   {ok} {r['id']} {'flagged ' if r['flagged'] else 'approved'} [{r['decided_by']}] {r['what']}: {r['reason']} {r['failed'] or ''}")
     if args.out:
         Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     db.close()
