@@ -11,7 +11,7 @@ import { accountLinks, isCurrent, siteLinks } from './nav';
 
 const FOOTER = [
   ['/public-map', 'City map'], ['/about', 'How it works'], ['/support', 'Support'],
-  ['/trace', 'Watch the agents'], ['/auth/staff-login', 'City staff'],
+  ['/trace', 'AI agents'], ['/auth/staff-login', 'City staff'],
 ];
 
 /** The bell, with how many updates a resident has not read. */

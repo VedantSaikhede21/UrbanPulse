@@ -71,7 +71,7 @@ export const accountLinks = (role: UserRole | null): NavItem[] => [
   ...(role === 'citizen'
     ? [{ label: 'My account', path: '/citizen/profile' }]
     : []),
-  { label: 'Watch the agents', path: '/trace' },
+  { label: 'AI agents', path: '/trace' },
   { label: 'Settings', path: '/settings' },
   { label: 'Support', path: '/support' },
 ];

@@ -11,7 +11,7 @@ export default function NotFound() {
   const { user, role } = useAuth();
 
   return (
-    <Page narrow title="There is no page here" lead={<>Nothing lives at <span className="break-all font-semibold text-ink">{pathname}</span>. The link may be old or mistyped.</>}>
+    <Page narrow title="Page not found" lead={<>We could not find <span className="break-all font-semibold text-ink">{pathname}</span>. The link may be old or mistyped.</>}>
       <div className="flex flex-wrap gap-3">
         <Link to={user ? homeForRole(role) : '/'} className="btn btn-main">{user ? 'Go to my first page' : 'Go to the home page'}</Link>
         <Link to="/public-map" className="btn">See the city map</Link>

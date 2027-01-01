@@ -288,7 +288,7 @@ const Job: React.FC<JobProps> = ({ ticket, draft, working, disabled, onStart, on
           {ticket.voice_note_url && <audio controls src={mediaSrc(ticket.voice_note_url)} aria-label="Resident's voice note" className="h-10 w-full" />}
           <p className="text-sm text-muted">
             {shortId(ticket.id)}, reported {formatWhen(ticket.created_at)}{ticket.escalated_at && ', raised as late'}.{' '}
-            <Link to={`/shared/trace/${ticket.id}`} className="link">Watch the agents</Link>
+            <Link to={`/shared/trace/${ticket.id}`} className="link">See the AI steps</Link>
           </p>
           <CorrectType ticket={ticket} onDone={onCorrected} />
         </div>

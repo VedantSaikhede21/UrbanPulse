@@ -250,7 +250,7 @@ export const TicketPanel: React.FC<Props> = ({ ticket, officers, routing = null,
       <div className="flex flex-wrap gap-3">
         <a href={directionsUrl(ticket)} target="_blank" rel="noreferrer" className={plainButton}
           title={`${ticket.latitude.toFixed(4)}, ${ticket.longitude.toFixed(4)}`}>Directions</a>
-        <Link to={`/shared/trace/${ticket.id}`} className={plainButton}>Watch the agents</Link>
+        <Link to={`/shared/trace/${ticket.id}`} className={plainButton}>See the AI steps</Link>
         {canSupervise(role) && <CorrectType ticket={ticket} onDone={onChanged} />}
         {canSupervise(role) && (
           <button type="button" className={plainButton} disabled={busy} onClick={() => setSpam(!ticket.is_spam)}>

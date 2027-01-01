@@ -18,7 +18,7 @@ const EXAMPLE = STEPS.map(({ verb, result, detail, who }) => ({
 const REPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const LiveAgentTrace: React.FC = () => {
-  useDocumentTitle('Watch the agents', 'See each decision the AI agents make about a report, one after the other, with the reason for it.');
+  useDocumentTitle('AI agents', 'See each decision the AI agents make about a report, one after the other, with the reason for it.');
   const { ticketId: routeTicketId } = useParams<{ ticketId?: string }>();
   const [searchParams] = useSearchParams();
   const [ticketId, setTicketId] = useState(() => routeTicketId || searchParams.get('ticketId') || '');
@@ -78,8 +78,8 @@ export const LiveAgentTrace: React.FC = () => {
   return (
     <Page
       narrow
-      title={running ? 'The agents are working' : done ? `${plural(shownSteps.length, 'decision')}, each with a reason` : 'Watch the agents work'}
-      lead="Every report passes a line of agents. Each makes one decision and says why. If a report is still being sorted, the steps appear here as they happen."
+      title={running ? 'The agents are working' : done ? `${plural(shownSteps.length, 'decision')}, each with a reason` : 'AI agents, step by step'}
+      lead="See what each AI agent decided about a report, and why. If the report is still being sorted, the steps appear as they happen."
     >
       <form onSubmit={start}>
         <label htmlFor="trace-ticket-id" className="field-label">Report number</label>
@@ -104,7 +104,7 @@ export const LiveAgentTrace: React.FC = () => {
       {(shownSteps.length > 0 || running) && <AgentTrace steps={shownSteps} running={running} />}
 
       {!shownSteps.length && !running && !error && (
-        <Section title="An example: one dark streetlight"><AgentTrace steps={EXAMPLE} running={false} /></Section>
+        <Section title="Example: a broken streetlight"><AgentTrace steps={EXAMPLE} running={false} /></Section>
       )}
 
       {done && result && (

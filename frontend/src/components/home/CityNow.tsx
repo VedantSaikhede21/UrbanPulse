@@ -65,7 +65,7 @@ export const CityNow: React.FC = () => {
   const openIn = (name: string) => wards.find(ward => ward.name === name);
   const area = openIn(chosen);
   const numbers = [
-    { value: stats?.open, label: 'open right now', note: stats && `${stats.high_priority_open} of them urgent` },
+    { value: stats?.open, label: 'open', note: stats && `${stats.high_priority_open} of them urgent` },
     { value: stats?.fixed, label: 'fixed', note: stats && `of ${stats.total} report${stats.total === 1 ? '' : 's'} in total` },
     { value: stats && formatDuration(stats.median_dispatch_minutes), label: 'from report to officer', note: 'the typical wait' },
     { value: stats && (stats.busiest_category ?? 'None yet'), label: 'reported the most', note: 'of all categories', words: true },
@@ -74,8 +74,8 @@ export const CityNow: React.FC = () => {
   return (
     <section className="hm-city">
       <div className="hm-head">
-        <h2>The city, right now.</h2>
-        <p>Counted from every report, and open to anyone. No sign-in needed.</p>
+        <h2>Navi Mumbai today</h2>
+        <p>Live numbers from the reports on the map.</p>
       </div>
       {failed ? (
         <p className="hm-failed" role="alert">
