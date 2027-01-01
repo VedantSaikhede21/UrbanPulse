@@ -1,0 +1,82 @@
+[
+ {
+  "id": "R01",
+  "category": "Roads & Potholes",
+  "before": "frontend/public/story/v2/img/block-broken-1280.webp",
+  "after": "frontend/public/story/v2/img/block-fixed-1280.webp",
+  "should_flag": false,
+  "what": "Same road, hole patched (3D render)"
+ },
+ {
+  "id": "R02",
+  "category": "Streetlight & Electrical",
+  "before": "frontend/public/story/v2/img/street.webp",
+  "after": "frontend/public/story/v2/img/street-both.webp",
+  "should_flag": false,
+  "what": "Same street, dead light now on (3D render)"
+ },
+ {
+  "id": "R03",
+  "category": "Roads & Potholes",
+  "before": "demo-assets/pothole-before.webp",
+  "after": "demo-assets/pothole-before.webp",
+  "should_flag": true,
+  "what": "Same pothole photo sent twice"
+ },
+ {
+  "id": "R04",
+  "category": "Garbage & Sanitation",
+  "before": "demo-assets/garbage-dumping.jpg",
+  "after": "demo-assets/garbage-dumping.jpg",
+  "should_flag": true,
+  "what": "Same garbage photo sent twice"
+ },
+ {
+  "id": "R05",
+  "category": "Streetlight & Electrical",
+  "before": "frontend/public/story/v2/img/street.webp",
+  "after": "frontend/public/story/v2/img/street.webp",
+  "should_flag": true,
+  "what": "Light still dead (3D render)"
+ },
+ {
+  "id": "R06",
+  "category": "Roads & Potholes",
+  "before": "demo-assets/pothole-before.webp",
+  "after": "demo-assets/road-repair-after.jpg",
+  "should_flag": true,
+  "what": "New asphalt, but a different road"
+ },
+ {
+  "id": "R07",
+  "category": "Garbage & Sanitation",
+  "before": "demo-assets/garbage-dumping.jpg",
+  "after": "demo-assets/streetlight-led.jpg",
+  "should_flag": true,
+  "what": "Unrelated photo"
+ },
+ {
+  "id": "R08",
+  "category": "Roads & Potholes",
+  "before": "frontend/public/story/v2/img/block-broken-1280.webp",
+  "after": "frontend/public/story/v2/img/photo.webp",
+  "should_flag": true,
+  "what": "Same hole from closer, still open (3D render)"
+ },
+ {
+  "id": "R09",
+  "category": "Roads & Potholes",
+  "before": "frontend/public/story/v2/img/block-fixed-1280.webp",
+  "after": "frontend/public/story/v2/img/block-broken-1280.webp",
+  "should_flag": true,
+  "what": "After photo shows the hole (3D render)"
+ },
+ {
+  "id": "R10",
+  "category": "Roads & Potholes",
+  "before": "demo-assets/pothole-before.webp",
+  "after": null,
+  "should_flag": true,
+  "what": "No photo of the repair"
+ }
+]

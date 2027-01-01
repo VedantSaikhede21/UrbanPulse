@@ -1,0 +1,212 @@
+[
+ {
+  "id": "S01",
+  "lat": 19.0403,
+  "lng": 73.0659,
+  "category": "Roads & Potholes",
+  "text": "Deep pothole on APJ Abdul Kalam Road, just before Cidco Park. Two scooters braked hard in front of me this morning."
+ },
+ {
+  "id": "S02",
+  "lat": 19.03628,
+  "lng": 73.06201,
+  "category": "Signage & Hazards",
+  "text": "The direction board at Utsav Chowk is bent and turned the wrong way."
+ },
+ {
+  "id": "S03",
+  "lat": 19.0389,
+  "lng": 73.0682,
+  "category": "Streetlight & Electrical",
+  "text": "Four streetlights in a row are off on Sector 11 Road. The footpath is completely dark after eight."
+ },
+ {
+  "id": "S04",
+  "lat": 19.04125,
+  "lng": 73.0695,
+  "category": "Garbage & Sanitation",
+  "text": "The bin on Gharkul Road is full and the bags are now on the walking path."
+ },
+ {
+  "id": "S05",
+  "lat": 19.02639,
+  "lng": 73.05827,
+  "category": "Water Leak",
+  "text": "Water is coming up through the road near the station and running into the drain."
+ },
+ {
+  "id": "S06",
+  "lat": 19.0479,
+  "lng": 73.06451,
+  "category": "Roads & Potholes",
+  "text": "The road was dug up for a cable on Apeejay Road and closed with loose stones only."
+ },
+ {
+  "id": "S07",
+  "lat": 19.03286,
+  "lng": 73.06587,
+  "category": "Streetlight & Electrical",
+  "text": "One streetlight on Police Station Road blinks all night."
+ },
+ {
+  "id": "S08",
+  "lat": 19.0418,
+  "lng": 73.07236,
+  "category": "Signage & Hazards",
+  "text": "Drain cover missing on the footpath of Raghunath Road."
+ },
+ {
+  "id": "S09",
+  "lat": 19.04764,
+  "lng": 73.07013,
+  "category": "Garbage & Sanitation",
+  "text": "Dry leaves and cut branches left in a heap beside Sector 20 Park for a week."
+ },
+ {
+  "id": "S10",
+  "lat": 19.03561,
+  "lng": 73.064,
+  "category": "Water Leak",
+  "text": "The garden tap at Sector 7 Park has a broken pipe and water runs all day."
+ },
+ {
+  "id": "S11",
+  "lat": 19.02881,
+  "lng": 73.04082,
+  "category": "Garbage & Sanitation",
+  "text": "Food waste dumped behind Dr. Babasaheb Ambedkar Park. Dogs are pulling it apart."
+ },
+ {
+  "id": "S12",
+  "lat": 19.01981,
+  "lng": 73.04161,
+  "category": "Roads & Potholes",
+  "text": "Broken road edge on Jawaharlal Nehru Marg, right where the buses pull in."
+ },
+ {
+  "id": "S13",
+  "lat": 19.02929,
+  "lng": 73.04513,
+  "category": "Streetlight & Electrical",
+  "text": "Streetlight pole leaning over Vasantdada Patil Marg after the wind."
+ },
+ {
+  "id": "S14",
+  "lat": 19.01726,
+  "lng": 73.0447,
+  "category": "Water Leak",
+  "text": "Leaking joint on the pipe along Jagannath Shankarseth Marg. The pavement is always wet."
+ },
+ {
+  "id": "S15",
+  "lat": 19.02184,
+  "lng": 73.03809,
+  "category": "Signage & Hazards",
+  "text": "The railing by Agroli Lake has a gap wide enough for a small child."
+ },
+ {
+  "id": "S16",
+  "lat": 19.0335,
+  "lng": 73.0165,
+  "category": "Water Leak",
+  "text": "Low water pressure since morning, and there is a wet patch growing on the main road in Nerul."
+ },
+ {
+  "id": "S17",
+  "lat": 19.029,
+  "lng": 73.019,
+  "category": "Roads & Potholes",
+  "text": "Speed breaker in Nerul has worn away on one side, so cars swing across to miss it."
+ },
+ {
+  "id": "S18",
+  "lat": 19.038,
+  "lng": 73.02,
+  "category": "Garbage & Sanitation",
+  "text": "The garbage truck missed our lane in Nerul twice this week."
+ },
+ {
+  "id": "S19",
+  "lat": 19.025,
+  "lng": 73.017,
+  "category": "Streetlight & Electrical",
+  "text": "Open wire box at the foot of a streetlight in Nerul, at the height of a child."
+ },
+ {
+  "id": "S20",
+  "lat": 19.041,
+  "lng": 73.017,
+  "category": "Signage & Hazards",
+  "text": "The zebra crossing outside the market in Nerul has faded. Drivers no longer stop."
+ },
+ {
+  "id": "S21",
+  "lat": 19.077,
+  "lng": 72.999,
+  "category": "Roads & Potholes",
+  "text": "A row of potholes on the main road in Vashi, hidden under water since last night."
+ },
+ {
+  "id": "S22",
+  "lat": 19.07,
+  "lng": 73.001,
+  "category": "Streetlight & Electrical",
+  "text": "The whole lane behind the market in Vashi has been dark for two evenings."
+ },
+ {
+  "id": "S23",
+  "lat": 19.0735,
+  "lng": 72.996,
+  "category": "Garbage & Sanitation",
+  "text": "Construction rubble left on the footpath in Vashi. People walk on the road instead."
+ },
+ {
+  "id": "S24",
+  "lat": 19.08,
+  "lng": 73.003,
+  "category": "Water Leak",
+  "text": "Burst pipe near the bus stop in Vashi. Water reached the shop doors."
+ },
+ {
+  "id": "S25",
+  "lat": 19.0665,
+  "lng": 72.9985,
+  "category": "Signage & Hazards",
+  "text": "A fallen branch covers the stop sign at a corner in Vashi."
+ },
+ {
+  "id": "L1",
+  "lat": 19.060000000000002,
+  "lng": 73.05,
+  "category": "Roads & Potholes",
+  "text": "Market ke samne wali sadak poori tut gayi hai, bike chalana mushkil hai."
+ },
+ {
+  "id": "L2",
+  "lat": 19.07,
+  "lng": 73.05,
+  "category": "Water Leak",
+  "text": "हमारी गली में तीन दिन से पानी की पाइप फूटी है, सड़क पर पानी भर रहा है।"
+ },
+ {
+  "id": "L3",
+  "lat": 19.080000000000002,
+  "lng": 73.05,
+  "category": "Garbage & Sanitation",
+  "text": "आमच्या सोसायटीसमोर चार दिवसांपासून कचरा उचललेला नाही, खूप वास येतोय."
+ },
+ {
+  "id": "L4",
+  "lat": 19.09,
+  "lng": 73.05,
+  "category": "Streetlight & Electrical",
+  "text": "Raat ko gali mein bilkul andhera rehta hai, khambe ki light band hai."
+ },
+ {
+  "id": "L5",
+  "lat": 19.1,
+  "lng": 73.05,
+  "category": "Signage & Hazards",
+  "text": "शाळेजवळचा वेग मर्यादेचा फलक पडला आहे."
+ }
+]
